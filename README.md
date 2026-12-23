@@ -6,7 +6,7 @@ The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon groupe
 
 Tools include pencil, fill, text, eraser, color picker, magnifier, brush styles (brush, marker, calligraphy pen, airbrush, crayon), and shapes (line, curve, rectangle, rounded rectangle, ellipse, triangle, right triangle, diamond, pentagon, hexagon, and arrow). You can choose palette colors or a custom color, change size, undo, redo, clear with New, and save a PNG copy.
 
-Selection lets you drag a rectangle. Delete selection fills that area with Color 2. Crop keeps the selected area and clears the rest of the canvas. Image can rotate left or right, flip horizontally or vertically, and resize the drawing to 90% of its current size. A quarter-turn rotates the picture by 90 degrees and swaps the canvas width and height, the same way desktop Paint does, so the drawing keeps its size. Crop and resize keep the current canvas size so every device stays aligned.
+Selection lets you drag a rectangle. The Selection buttons are labeled Select, Crop, and Delete. Delete fills the selected area with Color 2. Dragging with Crop only marks the area to keep. The rest of the drawing is cleared only after Crop is clicked again, or Enter is pressed. Image can rotate left or right, flip horizontally or vertically, and resize the drawing to 90% of its current size. A quarter-turn rotates the picture by 90 degrees and swaps the canvas width and height, the same way desktop Paint does, so the drawing keeps its size. Crop and resize keep the current canvas size so every device stays aligned.
 
 Color 1 is the foreground color and Color 2 is the background color. Left click uses Color 1. Right click uses Color 2. The eraser uses Color 2.
 

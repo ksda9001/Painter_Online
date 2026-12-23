@@ -914,12 +914,9 @@ function endDraw(event) {
 
   if (op.t === "crop") {
     const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
-    selectionRect = null;
-    if (rect.w >= 2 && rect.h >= 2) {
-      commitOp({ id: uid(), t: "crop", x: rect.x, y: rect.y, w: rect.w, h: rect.h });
-    } else {
-      showSelection();
-    }
+    selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
+    showSelection();
+    setStatus(selectionRect ? "Area selected. Click Crop to keep only this area." : "Synced");
     return;
   }
 
@@ -956,6 +953,19 @@ function redo() {
   selectionRect = null;
   replay();
   markDirty();
+}
+
+function cropSelection() {
+  commitText();
+  if (!selectionRect) {
+    setTool("crop");
+    setStatus("Drag the area to keep, then click Crop.");
+    return;
+  }
+  const rect = selectionRect;
+  selectionRect = null;
+  commitOp({ id: uid(), t: "crop", x: rect.x, y: rect.y, w: rect.w, h: rect.h });
+  clearPreview();
 }
 
 function deleteSelection() {
@@ -1011,7 +1021,13 @@ PALETTE.forEach((color) => {
 });
 
 document.querySelectorAll("[data-tool]").forEach((button) => {
-  button.addEventListener("click", () => setTool(button.dataset.tool));
+  button.addEventListener("click", () => {
+    if (button.dataset.tool === "crop") {
+      cropSelection();
+      return;
+    }
+    setTool(button.dataset.tool);
+  });
 });
 
 function closeMenus() {
@@ -1160,6 +1176,11 @@ window.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
     event.preventDefault();
     redo();
+  }
+  if (event.key === "Enter" && tool === "crop" && selectionRect && !pendingText) {
+    event.preventDefault();
+    cropSelection();
+    return;
   }
   if (event.key === "Delete" || event.key === "Backspace") {
     if (pendingText || event.target === textBox) return;

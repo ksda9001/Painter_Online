@@ -10,7 +10,7 @@ Selection lets you drag a rectangle. The Selection buttons are labeled Select an
 
 Color 1 is the foreground color and Color 2 is the background color. Left click uses Color 1. Right click uses Color 2. The eraser uses Color 2.
 
-If two devices save at the same time, a version conflict merges the new strokes from both devices instead of silently replacing the other device's work.
+If two devices save at the same time, a version conflict merges the new strokes from both devices instead of silently replacing the other device's work. A stroke that is still being drawn, or that finished while a save was in flight, stays on the canvas and is saved afterward. Other devices pick up new strokes within about half a second.
 
 A new board is 1600 × 1000 px. After a left or right rotation the shared canvas is 1000 × 1600 px until it is turned back, and every device replays that size from the saved history. Canvas handles and the zoom controls change the view, not the stored canvas size. Zoom scales the canvas equally in both directions and keeps the drawing's proportions. When the zoomed canvas is larger than the window, the workspace scrolls horizontally and vertically.
 

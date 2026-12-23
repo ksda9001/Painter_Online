@@ -2,8 +2,8 @@ const DEFAULT_BOARD_W = 1600;
 const DEFAULT_BOARD_H = 1000;
 let boardW = DEFAULT_BOARD_W;
 let boardH = DEFAULT_BOARD_H;
-const SAVE_DELAY_MS = 400;
-const POLL_MS = 2500;
+const SAVE_DELAY_MS = 100;
+const POLL_MS = 400;
 const MAX_HISTORY = 60;
 
 const PALETTE = [
@@ -65,6 +65,11 @@ let airbrushTimer = 0;
 let saveTimer = 0;
 let dirty = false;
 let applyingRemote = false;
+let saveInFlight = false;
+let saveQueued = false;
+let loadInFlight = false;
+let pendingRemote = null;
+let replayDeferred = false;
 let pendingText = null;
 let zoom = 1;
 let zoomMode = "fit";
@@ -753,23 +758,81 @@ function mergeOps(remoteOps, localOps) {
   return remoteOps.concat(extra);
 }
 
+function sameOps(left, right) {
+  if (left.length !== right.length) return false;
+  return left.every((op, index) => op.id === right[index].id);
+}
+
+function localBusy() {
+  return drawing || Boolean(pendingText) || curveStep > 0 || Boolean(selectionDrag);
+}
+
+function refreshCanvas() {
+  if (localBusy()) {
+    replayDeferred = true;
+    return;
+  }
+  replayDeferred = false;
+  replay();
+}
+
+function applyRemote(payload) {
+  applyingRemote = true;
+  ops = Array.isArray(payload.ops) ? payload.ops : [];
+  version = payload.version || 0;
+  syncedCount = ops.length;
+  undoStack = [];
+  redoStack = [];
+  selectionRect = null;
+  pendingRemote = null;
+  replay();
+  applyingRemote = false;
+  setStatus("Synced");
+}
+
+function releaseSync() {
+  if (localBusy()) return;
+  if (replayDeferred) {
+    replayDeferred = false;
+    replay();
+  }
+  absorbPendingRemote();
+}
+
+function absorbPendingRemote() {
+  if (!pendingRemote || localBusy()) return;
+  const remoteVersion = pendingRemote.version || 0;
+  if (remoteVersion <= version) {
+    pendingRemote = null;
+    return;
+  }
+  if (dirty || saveInFlight) return;
+  applyRemote(pendingRemote);
+}
+
 async function saveBoard() {
+  if (saveInFlight) {
+    saveQueued = true;
+    return;
+  }
   if (!dirty) return;
+  saveInFlight = true;
   const payloadOps = cloneOps(ops);
+  const baseVersion = version;
   try {
     const response = await fetch("/api/board", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ops: payloadOps, baseVersion: version }),
+      body: JSON.stringify({ ops: payloadOps, baseVersion }),
     });
 
     if (response.status === 409) {
       const payload = await response.json();
       ops = mergeOps(payload.ops || [], ops);
       version = payload.version || 0;
-      replay();
       dirty = true;
-      await saveBoard();
+      refreshCanvas();
+      saveQueued = true;
       return;
     }
 
@@ -779,35 +842,44 @@ async function saveBoard() {
     }
     const payload = await response.json();
     version = payload.version;
-    syncedCount = ops.length;
-    dirty = false;
-    setStatus("Synced");
+    if (sameOps(ops, payloadOps)) {
+      syncedCount = ops.length;
+      dirty = false;
+      setStatus("Synced");
+      absorbPendingRemote();
+    } else {
+      dirty = true;
+      saveQueued = true;
+    }
   } catch {
     setStatus("Drawing locally");
+  } finally {
+    saveInFlight = false;
+    if (saveQueued) {
+      saveQueued = false;
+      if (dirty) scheduleSave();
+    }
   }
 }
 
 async function loadBoard() {
-  if (drawing || pendingText || curveStep) return;
+  if (loadInFlight) return;
+  loadInFlight = true;
   try {
     const response = await fetch("/api/board", { cache: "no-store" });
     if (!response.ok) return;
     const payload = await response.json();
-    if (dirty) return;
-    if ((payload.version || 0) > version) {
-      applyingRemote = true;
-      ops = Array.isArray(payload.ops) ? payload.ops : [];
-      version = payload.version || 0;
-      syncedCount = ops.length;
-      undoStack = [];
-      redoStack = [];
-      selectionRect = null;
-      replay();
-      applyingRemote = false;
-      setStatus("Synced");
+    const remoteVersion = payload.version || 0;
+    if (remoteVersion <= version) return;
+    if (localBusy() || dirty || saveInFlight) {
+      pendingRemote = payload;
+      return;
     }
+    applyRemote(payload);
   } catch {
     setStatus("Drawing locally");
+  } finally {
+    loadInFlight = false;
   }
 }
 
@@ -845,7 +917,10 @@ function commitText() {
   const point = pendingText;
   pendingText = null;
   textBox.hidden = true;
-  if (!text) return;
+  if (!text) {
+    releaseSync();
+    return;
+  }
   commitOp({
     id: uid(),
     t: "text",
@@ -855,6 +930,7 @@ function commitText() {
     color: color1,
     size: Math.max(14, currentSize() * 4),
   });
+  releaseSync();
 }
 
 function pickColor(point, button) {
@@ -1004,11 +1080,13 @@ function endDraw(event) {
     selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
     showSelection();
     setStatus(selectionRect ? "Selection ready. Drag to move it, or use Ctrl+C, Ctrl+V, and Delete." : "Synced");
+    releaseSync();
     return;
   }
 
   if (op.t === "move-selection") {
     finishSelectionDrag();
+    releaseSync();
     return;
   }
 
@@ -1027,6 +1105,7 @@ function endDraw(event) {
   }
 
   commitOp(op);
+  releaseSync();
 }
 
 function undo() {
@@ -1370,6 +1449,7 @@ textBox.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     pendingText = null;
     textBox.hidden = true;
+    releaseSync();
   }
 });
 textBox.addEventListener("blur", commitText);
@@ -1425,5 +1505,6 @@ requestAnimationFrame(() => fitStage());
 loadBoard();
 setInterval(() => {
   if (dirty) saveBoard();
-  else loadBoard();
+  loadBoard();
+  absorbPendingRemote();
 }, POLL_MS);

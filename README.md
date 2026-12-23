@@ -2,7 +2,7 @@
 
 An online Paint-style drawing board. Open the page and start drawing immediately. There is no account or password. Anyone who opens the same page sees and can continue the same drawing. The picture is stored on Cloudflare and syncs across devices.
 
-The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Selection, Image, Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom.
+The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Selection, Image, Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom. The title bar includes the line "Welcome, everyone is free to draw here." The left rail has a brush-size slider and a zoom slider, each with an icon and Windows-style arrow buttons.
 
 Tools include pencil, fill, text, eraser, color picker, magnifier, brush styles (brush, marker, calligraphy pen, airbrush, crayon), and shapes (line, curve, rectangle, rounded rectangle, ellipse, triangle, right triangle, diamond, pentagon, hexagon, and arrow). You can choose palette colors or a custom color, change size, undo, redo, clear with New, and save a PNG copy.
 

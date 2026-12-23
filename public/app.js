@@ -953,6 +953,17 @@ function closeMenus() {
   document.querySelectorAll(".menu-panel").forEach((panel) => {
     panel.hidden = true;
   });
+  document.getElementById("brushMenuBtn").setAttribute("aria-expanded", "false");
+}
+
+function positionBrushMenu() {
+  const button = document.getElementById("brushMenuBtn");
+  const menu = document.getElementById("brushMenu");
+  const rect = button.getBoundingClientRect();
+  const menuWidth = Math.max(168, menu.offsetWidth || 168);
+  const left = Math.min(rect.left, window.innerWidth - menuWidth - 8);
+  menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+  menu.style.left = `${Math.round(Math.max(8, left))}px`;
 }
 
 function savePng() {
@@ -977,8 +988,13 @@ document.getElementById("brushMenuBtn").addEventListener("click", (event) => {
   const menu = document.getElementById("brushMenu");
   const open = menu.hidden;
   closeMenus();
-  menu.hidden = !open;
+  if (open) {
+    menu.hidden = false;
+    positionBrushMenu();
+    document.getElementById("brushMenuBtn").setAttribute("aria-expanded", "true");
+  }
 });
+
 
 document.addEventListener("click", closeMenus);
 
@@ -1019,6 +1035,17 @@ sizeSlider.addEventListener("input", () => {
 zoomSelect.addEventListener("change", () => setZoom(Number(zoomSelect.value) / 100));
 zoomSlider.addEventListener("input", () => setZoom(Number(zoomSlider.value) / 100));
 zoomSliderLeft.addEventListener("input", () => setZoom(Number(zoomSliderLeft.value) / 100));
+
+document.querySelectorAll("[data-rail]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const step = Number(button.dataset.step) || 0;
+    if (button.dataset.rail === "size") {
+      syncSizeControls(Math.max(1, Math.min(32, currentSize() + step)));
+      return;
+    }
+    setZoom(zoom + step * 0.1);
+  });
+});
 
 document.querySelectorAll("[data-handle]").forEach((handle) => {
   handle.addEventListener("pointerdown", (event) => {
@@ -1081,7 +1108,10 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-window.addEventListener("resize", fitStage);
+window.addEventListener("resize", () => {
+  closeMenus();
+  fitStage();
+});
 ["gesturestart", "gesturechange", "gestureend"].forEach((name) => {
   document.addEventListener(name, (event) => event.preventDefault());
 });

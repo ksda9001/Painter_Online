@@ -444,8 +444,8 @@ button {
   min-height: 0;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: safe center;
+  justify-content: safe center;
   background-color: #f3f3f3;
   background-image: radial-gradient(#d8d8d8 0.65px, transparent 0.65px);
   background-size: 9px 9px;
@@ -454,6 +454,7 @@ button {
 
 #stage {
   position: relative;
+  flex: 0 0 auto;
   margin: 24px;
   background: #fff;
   box-shadow: 0 0 0 1px #d0d0d0;

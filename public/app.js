@@ -274,7 +274,13 @@ function setZoom(next, mode = "manual") {
 }
 
 function fitStage() {
-  if (zoomMode === "fit") zoom = fitZoom();
+  if (zoomMode === "fit") {
+    zoom = fitZoom();
+    applyZoom();
+    // Scrollbars can change the workspace size, so fit again after layout.
+    const settled = fitZoom();
+    if (Math.abs(settled - zoom) > 0.001) zoom = settled;
+  }
   applyZoom();
 }
 

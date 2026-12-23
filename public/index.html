@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>画图</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="ribbon">
+    <div class="group">
+      <button type="button" data-action="new" title="新建">新建</button>
+      <button type="button" data-action="undo" title="撤销">撤销</button>
+      <button type="button" data-action="redo" title="重做">重做</button>
+    </div>
+    <div class="group" id="tools">
+      <button type="button" data-tool="pencil" class="active" title="铅笔">铅笔</button>
+      <button type="button" data-tool="brush" title="刷子">刷子</button>
+      <button type="button" data-tool="marker" title="马克笔">马克笔</button>
+      <button type="button" data-tool="calligraphy" title="书法笔">书法</button>
+      <button type="button" data-tool="airbrush" title="喷枪">喷枪</button>
+      <button type="button" data-tool="crayon" title="蜡笔">蜡笔</button>
+      <button type="button" data-tool="eraser" title="橡皮">橡皮</button>
+      <button type="button" data-tool="fill" title="填充">填充</button>
+      <button type="button" data-tool="picker" title="取色">取色</button>
+      <button type="button" data-tool="text" title="文字">文字</button>
+    </div>
+    <div class="group" id="shapes">
+      <button type="button" data-tool="line" title="直线">直线</button>
+      <button type="button" data-tool="curve" title="曲线">曲线</button>
+      <button type="button" data-tool="rect" title="矩形">矩形</button>
+      <button type="button" data-tool="roundrect" title="圆角矩形">圆角</button>
+      <button type="button" data-tool="ellipse" title="椭圆">椭圆</button>
+      <button type="button" data-tool="triangle" title="三角形">三角</button>
+      <button type="button" data-tool="righttriangle" title="直角三角形">直角</button>
+      <button type="button" data-tool="diamond" title="菱形">菱形</button>
+      <button type="button" data-tool="pentagon" title="五边形">五边</button>
+      <button type="button" data-tool="hexagon" title="六边形">六边</button>
+      <button type="button" data-tool="arrow" title="箭头">箭头</button>
+    </div>
+    <div class="group">
+      <label class="inline">粗细
+        <select id="size">
+          <option value="1">1</option>
+          <option value="3" selected>3</option>
+          <option value="5">5</option>
+          <option value="8">8</option>
+          <option value="12">12</option>
+          <option value="20">20</option>
+          <option value="32">32</option>
+        </select>
+      </label>
+      <label class="inline">形状
+        <select id="fillMode">
+          <option value="outline">轮廓</option>
+          <option value="fill">填充</option>
+          <option value="both" selected>轮廓+填充</option>
+        </select>
+      </label>
+    </div>
+    <div class="group colors">
+      <button type="button" id="color1Btn" class="swatch-btn" title="颜色 1">
+        <span id="color1Swatch"></span>
+        颜色1
+      </button>
+      <button type="button" id="color2Btn" class="swatch-btn" title="颜色 2">
+        <span id="color2Swatch"></span>
+        颜色2
+      </button>
+      <div id="palette" class="palette"></div>
+      <label class="inline">自定义
+        <input id="customColor" type="color" value="#000000">
+      </label>
+    </div>
+    <div class="group status-group">
+      <span id="status">就绪</span>
+    </div>
+  </header>
+  <main id="workspace">
+    <div id="stage">
+      <canvas id="board" aria-label="画板"></canvas>
+      <canvas id="preview" aria-hidden="true"></canvas>
+      <textarea id="textBox" hidden></textarea>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

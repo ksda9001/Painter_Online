@@ -1,0 +1,19 @@
+# Cloudflare Pages: static files live in ./public
+# pages_build_output_dir makes this file the source of truth for Pages config.
+# Production and preview bindings come from here, not from dashboard/API edits.
+# PAINTER is a dedicated namespace. Do not reuse the clipboard KV id.
+name = "painter-online"
+compatibility_date = "2026-12-23"
+pages_build_output_dir = "./public"
+
+[[kv_namespaces]]
+binding = "PAINTER"
+id = "a4132dbf430a47f1b790d6ecff91509e"
+
+[[env.preview.kv_namespaces]]
+binding = "PAINTER"
+id = "a4132dbf430a47f1b790d6ecff91509e"
+
+[[env.production.kv_namespaces]]
+binding = "PAINTER"
+id = "a4132dbf430a47f1b790d6ecff91509e"

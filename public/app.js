@@ -1,0 +1,802 @@
+const BOARD_W = 1600;
+const BOARD_H = 1000;
+const SAVE_DELAY_MS = 400;
+const POLL_MS = 2500;
+const MAX_HISTORY = 60;
+
+const PALETTE = [
+  "#000000", "#7f7f7f", "#880015", "#ed1c24", "#ff7f27",
+  "#fff200", "#22b14c", "#00a2e8", "#3f48cc", "#a349a4",
+  "#ffffff", "#c3c3c3", "#b97a57", "#ffaec9", "#ffc90e",
+  "#efe4b0", "#b5e61d", "#99d9ea", "#7092be", "#c8bfe7",
+];
+
+const SHAPE_TOOLS = new Set([
+  "line", "curve", "rect", "roundrect", "ellipse", "triangle",
+  "righttriangle", "diamond", "pentagon", "hexagon", "arrow",
+]);
+
+const board = document.getElementById("board");
+const preview = document.getElementById("preview");
+const stage = document.getElementById("stage");
+const workspace = document.getElementById("workspace");
+const ribbon = document.getElementById("ribbon");
+const textBox = document.getElementById("textBox");
+const statusEl = document.getElementById("status");
+const sizeSelect = document.getElementById("size");
+const fillModeSelect = document.getElementById("fillMode");
+const paletteEl = document.getElementById("palette");
+const customColor = document.getElementById("customColor");
+const color1Swatch = document.getElementById("color1Swatch");
+const color2Swatch = document.getElementById("color2Swatch");
+
+const ctx = board.getContext("2d", { willReadFrequently: true });
+const previewCtx = preview.getContext("2d");
+
+board.width = preview.width = BOARD_W;
+board.height = preview.height = BOARD_H;
+
+let tool = "pencil";
+let size = 3;
+let fillMode = "both";
+let color1 = "#000000";
+let color2 = "#ffffff";
+let activeColorSlot = 1;
+let ops = [];
+let version = 0;
+let syncedCount = 0;
+let undoStack = [];
+let redoStack = [];
+let drawing = false;
+let activePointerId = null;
+let currentOp = null;
+let curveStep = 0;
+let curveBase = null;
+let airbrushTimer = 0;
+let saveTimer = 0;
+let dirty = false;
+let applyingRemote = false;
+let pendingText = null;
+
+function setStatus(text) {
+  statusEl.textContent = text;
+}
+
+function cloneOps(list) {
+  return JSON.parse(JSON.stringify(list));
+}
+
+function pushHistory() {
+  undoStack.push(cloneOps(ops));
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  redoStack = [];
+}
+
+function uid() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function currentSize() {
+  return Number(sizeSelect.value) || 3;
+}
+
+function strokeColor(button) {
+  return button === 2 ? color2 : color1;
+}
+
+function fillColorFor(button) {
+  return button === 2 ? color1 : color2;
+}
+
+function updateColorUi() {
+  color1Swatch.style.background = color1;
+  color2Swatch.style.background = color2;
+  customColor.value = activeColorSlot === 1 ? color1 : color2;
+  document.getElementById("color1Btn").classList.toggle("active", activeColorSlot === 1);
+  document.getElementById("color2Btn").classList.toggle("active", activeColorSlot === 2);
+  [...paletteEl.children].forEach((button) => {
+    button.classList.toggle("active", button.dataset.color === (activeColorSlot === 1 ? color1 : color2));
+  });
+}
+
+function setActiveColor(color) {
+  if (activeColorSlot === 1) color1 = color;
+  else color2 = color;
+  updateColorUi();
+}
+
+function setTool(next) {
+  commitText();
+  tool = next;
+  document.querySelectorAll("[data-tool]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.tool === tool);
+  });
+  board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : "crosshair";
+}
+
+function fitStage() {
+  const ribbonHeight = ribbon.getBoundingClientRect().height;
+  document.documentElement.style.setProperty("--ribbon-height", `${ribbonHeight}px`);
+  const availW = Math.max(120, workspace.clientWidth - 24);
+  const availH = Math.max(120, workspace.clientHeight - 24);
+  const scale = Math.min(availW / BOARD_W, availH / BOARD_H, 1);
+  const cssW = Math.round(BOARD_W * scale);
+  const cssH = Math.round(BOARD_H * scale);
+  stage.style.width = `${cssW}px`;
+  stage.style.height = `${cssH}px`;
+}
+
+function canvasPoint(event) {
+  const rect = board.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * BOARD_W,
+    y: ((event.clientY - rect.top) / rect.height) * BOARD_H,
+  };
+}
+
+function clearCanvas(target) {
+  target.save();
+  target.setTransform(1, 0, 0, 1, 0, 0);
+  target.fillStyle = "#ffffff";
+  target.fillRect(0, 0, BOARD_W, BOARD_H);
+  target.restore();
+}
+
+function clearPreview() {
+  previewCtx.save();
+  previewCtx.setTransform(1, 0, 0, 1, 0, 0);
+  previewCtx.clearRect(0, 0, BOARD_W, BOARD_H);
+  previewCtx.restore();
+}
+
+function midpoint(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function applyStrokeStyle(target, op) {
+  target.lineCap = op.tool === "marker" ? "butt" : "round";
+  target.lineJoin = "round";
+  target.strokeStyle = op.color;
+  target.fillStyle = op.color;
+  target.globalAlpha = op.tool === "marker" ? 0.45 : op.tool === "airbrush" ? 0.18 : 1;
+  target.lineWidth = op.tool === "pencil" ? Math.max(1, op.size * 0.6) : op.size;
+}
+
+function drawFreehand(target, op) {
+  const points = op.points || [];
+  if (!points.length) return;
+  target.save();
+  applyStrokeStyle(target, op);
+
+  if (op.tool === "airbrush") {
+    target.globalAlpha = 0.16;
+    for (const point of points) {
+      spray(target, point, op.size, op.color);
+    }
+    target.restore();
+    return;
+  }
+
+  if (op.tool === "crayon") {
+    target.globalAlpha = 0.55;
+    for (let i = 1; i < points.length; i += 1) {
+      crayonSegment(target, points[i - 1], points[i], op.size);
+    }
+    target.restore();
+    return;
+  }
+
+  if (op.tool === "calligraphy") {
+    target.lineCap = "butt";
+    for (let i = 1; i < points.length; i += 1) {
+      calligraphySegment(target, points[i - 1], points[i], op.size, op.color);
+    }
+    if (points.length === 1) {
+      calligraphySegment(target, points[0], { x: points[0].x + 0.1, y: points[0].y }, op.size, op.color);
+    }
+    target.restore();
+    return;
+  }
+
+  if (points.length === 1) {
+    target.beginPath();
+    target.arc(points[0].x, points[0].y, target.lineWidth / 2, 0, Math.PI * 2);
+    target.fill();
+    target.restore();
+    return;
+  }
+
+  target.beginPath();
+  target.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const mid = midpoint(points[i], points[i + 1]);
+    target.quadraticCurveTo(points[i].x, points[i].y, mid.x, mid.y);
+  }
+  const last = points[points.length - 1];
+  target.lineTo(last.x, last.y);
+  target.stroke();
+  target.restore();
+}
+
+function hashNoise(x, y, salt) {
+  const n = Math.sin(x * 12.9898 + y * 78.233 + salt * 37.719) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function spray(target, point, radius, color) {
+  const density = Math.max(8, radius * 2);
+  target.fillStyle = color;
+  for (let i = 0; i < density; i += 1) {
+    const angle = hashNoise(point.x, point.y, i) * Math.PI * 2;
+    const dist = hashNoise(point.y, point.x, i + 17) * radius;
+    target.fillRect(point.x + Math.cos(angle) * dist, point.y + Math.sin(angle) * dist, 1.2, 1.2);
+  }
+}
+
+function crayonSegment(target, a, b, width) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const steps = Math.max(1, Math.hypot(dx, dy));
+  for (let i = 0; i <= steps; i += 1) {
+    const x = a.x + (dx * i) / steps;
+    const y = a.y + (dy * i) / steps;
+    for (let n = 0; n < 3; n += 1) {
+      const jx = (hashNoise(x, y, n) - 0.5) * width;
+      const jy = (hashNoise(y, x, n + 9) - 0.5) * width;
+      target.fillRect(x + jx, y + jy, 1.4, 1.4);
+    }
+  }
+}
+
+function calligraphySegment(target, a, b, width, color) {
+  const angle = Math.PI / 4;
+  const ox = Math.cos(angle) * width * 0.5;
+  const oy = Math.sin(angle) * width * 0.5;
+  target.fillStyle = color;
+  target.beginPath();
+  target.moveTo(a.x - ox, a.y - oy);
+  target.lineTo(a.x + ox, a.y + oy);
+  target.lineTo(b.x + ox, b.y + oy);
+  target.lineTo(b.x - ox, b.y - oy);
+  target.closePath();
+  target.fill();
+}
+
+function shapePath(target, op) {
+  const x1 = op.x1;
+  const y1 = op.y1;
+  const x2 = op.x2;
+  const y2 = op.y2;
+  const left = Math.min(x1, x2);
+  const top = Math.min(y1, y2);
+  const w = Math.abs(x2 - x1);
+  const h = Math.abs(y2 - y1);
+  target.beginPath();
+
+  if (op.shape === "line") {
+    target.moveTo(x1, y1);
+    target.lineTo(x2, y2);
+    return;
+  }
+  if (op.shape === "curve") {
+    const cx = op.cx ?? (x1 + x2) / 2;
+    const cy = op.cy ?? (y1 + y2) / 2;
+    target.moveTo(x1, y1);
+    target.quadraticCurveTo(cx, cy, x2, y2);
+    return;
+  }
+  if (op.shape === "rect") {
+    target.rect(left, top, w, h);
+    return;
+  }
+  if (op.shape === "roundrect") {
+    const r = Math.min(24, w / 4, h / 4);
+    target.moveTo(left + r, top);
+    target.arcTo(left + w, top, left + w, top + h, r);
+    target.arcTo(left + w, top + h, left, top + h, r);
+    target.arcTo(left, top + h, left, top, r);
+    target.arcTo(left, top, left + w, top, r);
+    target.closePath();
+    return;
+  }
+  if (op.shape === "ellipse") {
+    target.ellipse(left + w / 2, top + h / 2, Math.max(w / 2, 0.5), Math.max(h / 2, 0.5), 0, 0, Math.PI * 2);
+    return;
+  }
+
+  const cx = left + w / 2;
+  const cy = top + h / 2;
+  let points = [];
+  if (op.shape === "triangle") {
+    points = [[cx, top], [left + w, top + h], [left, top + h]];
+  } else if (op.shape === "righttriangle") {
+    points = [[left, top], [left, top + h], [left + w, top + h]];
+  } else if (op.shape === "diamond") {
+    points = [[cx, top], [left + w, cy], [cx, top + h], [left, cy]];
+  } else if (op.shape === "arrow") {
+    const head = Math.min(w * 0.4, 36);
+    points = [
+      [left, cy - h * 0.18],
+      [left + w - head, cy - h * 0.18],
+      [left + w - head, top],
+      [left + w, cy],
+      [left + w - head, top + h],
+      [left + w - head, cy + h * 0.18],
+      [left, cy + h * 0.18],
+    ];
+  } else {
+    const sides = op.shape === "pentagon" ? 5 : 6;
+    const rx = w / 2;
+    const ry = h / 2;
+    for (let i = 0; i < sides; i += 1) {
+      const angle = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
+      points.push([cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry]);
+    }
+  }
+  target.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i += 1) target.lineTo(points[i][0], points[i][1]);
+  target.closePath();
+}
+
+function drawShape(target, op) {
+  target.save();
+  target.lineJoin = "round";
+  target.lineCap = "round";
+  target.lineWidth = op.size;
+  target.strokeStyle = op.color;
+  target.fillStyle = op.fill;
+  shapePath(target, op);
+  if (op.shape !== "line" && op.shape !== "curve") {
+    if (op.fillMode === "fill" || op.fillMode === "both") target.fill();
+    if (op.fillMode === "outline" || op.fillMode === "both") target.stroke();
+  } else {
+    target.stroke();
+  }
+  target.restore();
+}
+
+function drawText(target, op) {
+  target.save();
+  target.fillStyle = op.color;
+  target.font = `${op.size}px "Segoe UI", "PingFang SC", sans-serif`;
+  target.textBaseline = "top";
+  const lines = String(op.text || "").split("\n");
+  lines.forEach((line, index) => {
+    target.fillText(line, op.x, op.y + index * op.size * 1.3);
+  });
+  target.restore();
+}
+
+function colorsMatch(data, index, r, g, b, a) {
+  return data[index] === r && data[index + 1] === g && data[index + 2] === b && data[index + 3] === a;
+}
+
+function floodFill(target, x, y, hex) {
+  const px = Math.max(0, Math.min(BOARD_W - 1, Math.round(x)));
+  const py = Math.max(0, Math.min(BOARD_H - 1, Math.round(y)));
+  const image = target.getImageData(0, 0, BOARD_W, BOARD_H);
+  const data = image.data;
+  const start = (py * BOARD_W + px) * 4;
+  const sr = data[start];
+  const sg = data[start + 1];
+  const sb = data[start + 2];
+  const sa = data[start + 3];
+  const fill = hexToRgba(hex);
+  if (sr === fill.r && sg === fill.g && sb === fill.b && sa === fill.a) return;
+
+  const stack = [[px, py]];
+  while (stack.length) {
+    const [cx, cy] = stack.pop();
+    let left = cx;
+    while (left >= 0 && colorsMatch(data, (cy * BOARD_W + left) * 4, sr, sg, sb, sa)) left -= 1;
+    left += 1;
+    let right = cx;
+    while (right < BOARD_W && colorsMatch(data, (cy * BOARD_W + right) * 4, sr, sg, sb, sa)) right += 1;
+    right -= 1;
+    for (let x2 = left; x2 <= right; x2 += 1) {
+      const i = (cy * BOARD_W + x2) * 4;
+      data[i] = fill.r;
+      data[i + 1] = fill.g;
+      data[i + 2] = fill.b;
+      data[i + 3] = fill.a;
+      if (cy > 0 && colorsMatch(data, ((cy - 1) * BOARD_W + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy - 1]);
+      if (cy < BOARD_H - 1 && colorsMatch(data, ((cy + 1) * BOARD_W + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy + 1]);
+    }
+  }
+  target.putImageData(image, 0, 0);
+}
+
+function hexToRgba(hex) {
+  const value = hex.replace("#", "");
+  return {
+    r: parseInt(value.slice(0, 2), 16),
+    g: parseInt(value.slice(2, 4), 16),
+    b: parseInt(value.slice(4, 6), 16),
+    a: 255,
+  };
+}
+
+function applyOp(target, op) {
+  if (op.t === "clear") {
+    clearCanvas(target);
+    return;
+  }
+  if (op.t === "stroke" || op.t === "erase") {
+    drawFreehand(target, op);
+    return;
+  }
+  if (op.t === "fill") {
+    floodFill(target, op.x, op.y, op.color);
+    return;
+  }
+  if (op.t === "shape") {
+    drawShape(target, op);
+    return;
+  }
+  if (op.t === "text") {
+    drawText(target, op);
+  }
+}
+
+function replay(list = ops) {
+  clearCanvas(ctx);
+  clearPreview();
+  for (const op of list) applyOp(ctx, op);
+}
+
+function markDirty() {
+  dirty = true;
+  setStatus("未同步");
+  scheduleSave();
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveBoard, SAVE_DELAY_MS);
+}
+
+function mergeOps(remoteOps, localOps) {
+  const seen = new Set(remoteOps.map((op) => op.id));
+  const extra = localOps.filter((op) => !seen.has(op.id));
+  return remoteOps.concat(extra);
+}
+
+async function saveBoard() {
+  if (!dirty) return;
+  const payloadOps = cloneOps(ops);
+  try {
+    const response = await fetch("/api/board", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ops: payloadOps, baseVersion: version }),
+    });
+
+    if (response.status === 409) {
+      const payload = await response.json();
+      ops = mergeOps(payload.ops || [], ops);
+      version = payload.version || 0;
+      replay();
+      dirty = true;
+      await saveBoard();
+      return;
+    }
+
+    if (!response.ok) {
+      setStatus("同步失败");
+      return;
+    }
+    const payload = await response.json();
+    version = payload.version;
+    syncedCount = ops.length;
+    dirty = false;
+    setStatus("已同步");
+  } catch {
+    setStatus("本地绘制");
+  }
+}
+
+async function loadBoard() {
+  if (drawing || pendingText || curveStep) return;
+  try {
+    const response = await fetch("/api/board", { cache: "no-store" });
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (dirty) return;
+    if ((payload.version || 0) >= version) {
+      applyingRemote = true;
+      ops = Array.isArray(payload.ops) ? payload.ops : [];
+      version = payload.version || 0;
+      syncedCount = ops.length;
+      undoStack = [];
+      redoStack = [];
+      replay();
+      applyingRemote = false;
+      setStatus("已同步");
+    }
+  } catch {
+    setStatus("本地绘制");
+  }
+}
+
+function commitOp(op) {
+  pushHistory();
+  ops.push(op);
+  applyOp(ctx, op);
+  markDirty();
+}
+
+function startText(point) {
+  commitText();
+  pendingText = point;
+  const rect = board.getBoundingClientRect();
+  const scaleX = rect.width / BOARD_W;
+  const scaleY = rect.height / BOARD_H;
+  textBox.hidden = false;
+  textBox.value = "";
+  textBox.style.left = `${point.x * scaleX}px`;
+  textBox.style.top = `${point.y * scaleY}px`;
+  textBox.style.color = color1;
+  textBox.style.fontSize = `${Math.max(14, currentSize() * 4) * scaleY}px`;
+  textBox.focus();
+}
+
+function commitText() {
+  if (!pendingText) return;
+  const text = textBox.value.trim();
+  const point = pendingText;
+  pendingText = null;
+  textBox.hidden = true;
+  if (!text) return;
+  commitOp({
+    id: uid(),
+    t: "text",
+    x: point.x,
+    y: point.y,
+    text,
+    color: color1,
+    size: Math.max(14, currentSize() * 4),
+  });
+}
+
+function pickColor(point, button) {
+  const pixel = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+  const hex = `#${[pixel[0], pixel[1], pixel[2]].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+  if (button === 2) {
+    color2 = hex;
+  } else {
+    color1 = hex;
+    activeColorSlot = 1;
+  }
+  updateColorUi();
+}
+
+function beginDraw(event) {
+  if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 2) return;
+  event.preventDefault();
+  commitText();
+  const point = canvasPoint(event);
+  const button = event.button === 2 ? 2 : 0;
+
+  if (tool === "picker") {
+    pickColor(point, button);
+    return;
+  }
+  if (tool === "fill") {
+    commitOp({ id: uid(), t: "fill", x: point.x, y: point.y, color: strokeColor(button) });
+    return;
+  }
+  if (tool === "text") {
+    startText(point);
+    return;
+  }
+
+  drawing = true;
+  activePointerId = event.pointerId;
+  board.setPointerCapture(event.pointerId);
+
+  if (SHAPE_TOOLS.has(tool)) {
+    if (tool === "curve" && curveStep === 1 && curveBase) {
+      currentOp = { ...curveBase, cx: point.x, cy: point.y };
+    } else {
+      currentOp = {
+        id: uid(),
+        t: "shape",
+        shape: tool,
+        x1: point.x,
+        y1: point.y,
+        x2: point.x,
+        y2: point.y,
+        color: strokeColor(button),
+        fill: fillColorFor(button),
+        size: currentSize(),
+        fillMode,
+      };
+    }
+    return;
+  }
+
+  const drawTool = tool === "eraser" ? "eraser" : tool;
+  currentOp = {
+    id: uid(),
+    t: tool === "eraser" ? "erase" : "stroke",
+    tool: drawTool,
+    color: tool === "eraser" ? color2 : strokeColor(button),
+    size: tool === "eraser" ? Math.max(8, currentSize() * 2) : currentSize(),
+    points: [point],
+  };
+  applyOp(previewCtx, currentOp);
+
+  if (tool === "airbrush") {
+    airbrushTimer = setInterval(() => {
+      if (!currentOp) return;
+      const last = currentOp.points[currentOp.points.length - 1];
+      currentOp.points.push(last);
+      clearPreview();
+      applyOp(previewCtx, currentOp);
+    }, 40);
+  }
+}
+
+function moveDraw(event) {
+  if (!drawing || event.pointerId !== activePointerId || !currentOp) return;
+  event.preventDefault();
+  const point = canvasPoint(event);
+  if (currentOp.t === "shape") {
+    if (tool === "curve" && curveStep === 1) {
+      currentOp.cx = point.x;
+      currentOp.cy = point.y;
+    } else {
+      currentOp.x2 = point.x;
+      currentOp.y2 = point.y;
+    }
+    clearPreview();
+    applyOp(previewCtx, currentOp);
+    return;
+  }
+
+  const events = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [event];
+  for (const item of events) currentOp.points.push(canvasPoint(item));
+  clearPreview();
+  applyOp(previewCtx, currentOp);
+}
+
+function endDraw(event) {
+  if (!drawing || (event && event.pointerId !== activePointerId)) return;
+  if (event) event.preventDefault();
+  drawing = false;
+  activePointerId = null;
+  clearInterval(airbrushTimer);
+  airbrushTimer = 0;
+  clearPreview();
+
+  if (!currentOp) return;
+  const op = currentOp;
+  currentOp = null;
+
+  if (op.t === "shape" && op.shape === "curve") {
+    if (curveStep === 0) {
+      curveStep = 1;
+      curveBase = op;
+      currentOp = op;
+      applyOp(previewCtx, op);
+      drawing = false;
+      setStatus("再拖一次调整曲线");
+      return;
+    }
+    curveStep = 0;
+    curveBase = null;
+  }
+
+  commitOp(op);
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(cloneOps(ops));
+  ops = undoStack.pop();
+  replay();
+  markDirty();
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(cloneOps(ops));
+  ops = redoStack.pop();
+  replay();
+  markDirty();
+}
+
+function newBoard() {
+  if (!window.confirm("清空画板？所有设备上的画面都会被清除。")) return;
+  commitText();
+  pushHistory();
+  ops = [{ id: uid(), t: "clear" }];
+  replay();
+  markDirty();
+}
+
+PALETTE.forEach((color) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.color = color;
+  button.style.background = color;
+  button.title = color;
+  button.addEventListener("click", () => setActiveColor(color));
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    color2 = color;
+    updateColorUi();
+  });
+  paletteEl.appendChild(button);
+});
+
+document.querySelectorAll("[data-tool]").forEach((button) => {
+  button.addEventListener("click", () => setTool(button.dataset.tool));
+});
+
+document.querySelector("[data-action='new']").addEventListener("click", newBoard);
+document.querySelector("[data-action='undo']").addEventListener("click", undo);
+document.querySelector("[data-action='redo']").addEventListener("click", redo);
+
+document.getElementById("color1Btn").addEventListener("click", () => {
+  activeColorSlot = 1;
+  updateColorUi();
+});
+document.getElementById("color2Btn").addEventListener("click", () => {
+  activeColorSlot = 2;
+  updateColorUi();
+});
+
+customColor.addEventListener("input", () => setActiveColor(customColor.value));
+sizeSelect.addEventListener("change", () => {
+  size = currentSize();
+});
+fillModeSelect.addEventListener("change", () => {
+  fillMode = fillModeSelect.value;
+});
+
+board.addEventListener("pointerdown", beginDraw);
+board.addEventListener("pointermove", moveDraw);
+board.addEventListener("pointerup", endDraw);
+board.addEventListener("pointercancel", endDraw);
+board.addEventListener("lostpointercapture", endDraw);
+board.addEventListener("contextmenu", (event) => event.preventDefault());
+
+textBox.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    commitText();
+  }
+  if (event.key === "Escape") {
+    pendingText = null;
+    textBox.hidden = true;
+  }
+});
+textBox.addEventListener("blur", commitText);
+
+window.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    if (event.shiftKey) redo();
+    else undo();
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+    event.preventDefault();
+    redo();
+  }
+});
+
+window.addEventListener("resize", fitStage);
+["gesturestart", "gesturechange", "gestureend"].forEach((name) => {
+  document.addEventListener(name, (event) => event.preventDefault());
+});
+
+updateColorUi();
+setTool("pencil");
+replay();
+fitStage();
+loadBoard();
+setInterval(() => {
+  if (dirty) saveBoard();
+  else loadBoard();
+}, POLL_MS);

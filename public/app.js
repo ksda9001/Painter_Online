@@ -1,5 +1,7 @@
-const BOARD_W = 1600;
-const BOARD_H = 1000;
+const DEFAULT_BOARD_W = 1600;
+const DEFAULT_BOARD_H = 1000;
+let boardW = DEFAULT_BOARD_W;
+let boardH = DEFAULT_BOARD_H;
 const SAVE_DELAY_MS = 400;
 const POLL_MS = 2500;
 const MAX_HISTORY = 60;
@@ -35,12 +37,13 @@ const color2Swatch = document.getElementById("color2Swatch");
 const zoomSelect = document.getElementById("zoomSelect");
 const zoomSlider = document.getElementById("zoomSlider");
 const zoomSliderLeft = document.getElementById("zoomSliderLeft");
+const canvasSizeEl = document.getElementById("canvasSize");
 
 const ctx = board.getContext("2d", { willReadFrequently: true });
 const previewCtx = preview.getContext("2d");
 
-board.width = preview.width = BOARD_W;
-board.height = preview.height = BOARD_H;
+board.width = preview.width = boardW;
+board.height = preview.height = boardH;
 
 let tool = "pencil";
 let size = 3;
@@ -191,10 +194,10 @@ function setTool(next) {
 }
 
 function normalizeRect(x1, y1, x2, y2) {
-  const left = Math.max(0, Math.min(BOARD_W, Math.min(x1, x2)));
-  const top = Math.max(0, Math.min(BOARD_H, Math.min(y1, y2)));
-  const right = Math.max(0, Math.min(BOARD_W, Math.max(x1, x2)));
-  const bottom = Math.max(0, Math.min(BOARD_H, Math.max(y1, y2)));
+  const left = Math.max(0, Math.min(boardW, Math.min(x1, x2)));
+  const top = Math.max(0, Math.min(boardH, Math.min(y1, y2)));
+  const right = Math.max(0, Math.min(boardW, Math.max(x1, x2)));
+  const bottom = Math.max(0, Math.min(boardH, Math.max(y1, y2)));
   return { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) };
 }
 
@@ -215,16 +218,28 @@ function showSelection() {
 
 function snapshotCanvas(target) {
   const copy = document.createElement("canvas");
-  copy.width = BOARD_W;
-  copy.height = BOARD_H;
+  copy.width = target.canvas.width;
+  copy.height = target.canvas.height;
   copy.getContext("2d").drawImage(target.canvas, 0, 0);
   return copy;
+}
+
+function setBoardSize(width, height) {
+  const changed = boardW !== width || boardH !== height || board.width !== width || board.height !== height;
+  boardW = width;
+  boardH = height;
+  if (board.width !== width || board.height !== height) {
+    board.width = preview.width = width;
+    board.height = preview.height = height;
+  }
+  if (canvasSizeEl) canvasSizeEl.textContent = `${boardW} × ${boardH} px`;
+  if (changed) fitStage();
 }
 
 function fitZoom() {
   const availW = Math.max(80, workspace.clientWidth - 56);
   const availH = Math.max(80, workspace.clientHeight - 56);
-  return Math.min(availW / BOARD_W, availH / BOARD_H, 1);
+  return Math.min(availW / boardW, availH / boardH, 1);
 }
 
 function updateZoomUi() {
@@ -243,8 +258,8 @@ function updateZoomUi() {
 }
 
 function applyZoom() {
-  stage.style.width = `${Math.round(BOARD_W * zoom)}px`;
-  stage.style.height = `${Math.round(BOARD_H * zoom)}px`;
+  stage.style.width = `${Math.round(boardW * zoom)}px`;
+  stage.style.height = `${Math.round(boardH * zoom)}px`;
   updateZoomUi();
 }
 
@@ -262,8 +277,8 @@ function fitStage() {
 function canvasPoint(event) {
   const rect = board.getBoundingClientRect();
   return {
-    x: ((event.clientX - rect.left) / rect.width) * BOARD_W,
-    y: ((event.clientY - rect.top) / rect.height) * BOARD_H,
+    x: ((event.clientX - rect.left) / rect.width) * boardW,
+    y: ((event.clientY - rect.top) / rect.height) * boardH,
   };
 }
 
@@ -271,14 +286,14 @@ function clearCanvas(target) {
   target.save();
   target.setTransform(1, 0, 0, 1, 0, 0);
   target.fillStyle = "#ffffff";
-  target.fillRect(0, 0, BOARD_W, BOARD_H);
+  target.fillRect(0, 0, boardW, boardH);
   target.restore();
 }
 
 function clearPreview() {
   previewCtx.save();
   previewCtx.setTransform(1, 0, 0, 1, 0, 0);
-  previewCtx.clearRect(0, 0, BOARD_W, BOARD_H);
+  previewCtx.clearRect(0, 0, boardW, boardH);
   previewCtx.restore();
 }
 
@@ -505,11 +520,11 @@ function colorsMatch(data, index, r, g, b, a) {
 }
 
 function floodFill(target, x, y, hex) {
-  const px = Math.max(0, Math.min(BOARD_W - 1, Math.round(x)));
-  const py = Math.max(0, Math.min(BOARD_H - 1, Math.round(y)));
-  const image = target.getImageData(0, 0, BOARD_W, BOARD_H);
+  const px = Math.max(0, Math.min(boardW - 1, Math.round(x)));
+  const py = Math.max(0, Math.min(boardH - 1, Math.round(y)));
+  const image = target.getImageData(0, 0, boardW, boardH);
   const data = image.data;
-  const start = (py * BOARD_W + px) * 4;
+  const start = (py * boardW + px) * 4;
   const sr = data[start];
   const sg = data[start + 1];
   const sb = data[start + 2];
@@ -521,19 +536,19 @@ function floodFill(target, x, y, hex) {
   while (stack.length) {
     const [cx, cy] = stack.pop();
     let left = cx;
-    while (left >= 0 && colorsMatch(data, (cy * BOARD_W + left) * 4, sr, sg, sb, sa)) left -= 1;
+    while (left >= 0 && colorsMatch(data, (cy * boardW + left) * 4, sr, sg, sb, sa)) left -= 1;
     left += 1;
     let right = cx;
-    while (right < BOARD_W && colorsMatch(data, (cy * BOARD_W + right) * 4, sr, sg, sb, sa)) right += 1;
+    while (right < boardW && colorsMatch(data, (cy * boardW + right) * 4, sr, sg, sb, sa)) right += 1;
     right -= 1;
     for (let x2 = left; x2 <= right; x2 += 1) {
-      const i = (cy * BOARD_W + x2) * 4;
+      const i = (cy * boardW + x2) * 4;
       data[i] = fill.r;
       data[i + 1] = fill.g;
       data[i + 2] = fill.b;
       data[i + 3] = fill.a;
-      if (cy > 0 && colorsMatch(data, ((cy - 1) * BOARD_W + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy - 1]);
-      if (cy < BOARD_H - 1 && colorsMatch(data, ((cy + 1) * BOARD_W + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy + 1]);
+      if (cy > 0 && colorsMatch(data, ((cy - 1) * boardW + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy - 1]);
+      if (cy < boardH - 1 && colorsMatch(data, ((cy + 1) * boardW + x2) * 4, sr, sg, sb, sa)) stack.push([x2, cy + 1]);
     }
   }
   target.putImageData(image, 0, 0);
@@ -566,34 +581,40 @@ function applyCrop(target, op) {
 }
 
 function applyTransform(target, op) {
+  if (op.kind === "rotate-right" || op.kind === "rotate-left") {
+    const src = snapshotCanvas(target);
+    setBoardSize(src.height, src.width);
+    clearCanvas(target);
+    target.save();
+    target.translate(boardW / 2, boardH / 2);
+    target.rotate(op.kind === "rotate-right" ? Math.PI / 2 : -Math.PI / 2);
+    target.drawImage(src, -src.width / 2, -src.height / 2);
+    target.restore();
+    return;
+  }
   const src = snapshotCanvas(target);
   clearCanvas(target);
   target.save();
   if (op.kind === "flip-h") {
-    target.translate(BOARD_W, 0);
+    target.translate(boardW, 0);
     target.scale(-1, 1);
     target.drawImage(src, 0, 0);
   } else if (op.kind === "flip-v") {
-    target.translate(0, BOARD_H);
+    target.translate(0, boardH);
     target.scale(1, -1);
     target.drawImage(src, 0, 0);
-  } else if (op.kind === "rotate-right" || op.kind === "rotate-left") {
-    const scale = Math.min(BOARD_W / BOARD_H, BOARD_H / BOARD_W);
-    target.translate(BOARD_W / 2, BOARD_H / 2);
-    target.rotate(op.kind === "rotate-right" ? Math.PI / 2 : -Math.PI / 2);
-    target.scale(scale, scale);
-    target.drawImage(src, -BOARD_W / 2, -BOARD_H / 2);
   } else if (op.kind === "resize") {
     const scale = Number(op.scale) || 0.9;
-    const width = BOARD_W * scale;
-    const height = BOARD_H * scale;
-    target.drawImage(src, (BOARD_W - width) / 2, (BOARD_H - height) / 2, width, height);
+    const width = boardW * scale;
+    const height = boardH * scale;
+    target.drawImage(src, (boardW - width) / 2, (boardH - height) / 2, width, height);
   }
   target.restore();
 }
 
 function applyOp(target, op) {
   if (op.t === "clear") {
+    setBoardSize(DEFAULT_BOARD_W, DEFAULT_BOARD_H);
     clearCanvas(target);
     return;
   }
@@ -627,10 +648,12 @@ function applyOp(target, op) {
 }
 
 function replay(list = ops) {
+  setBoardSize(DEFAULT_BOARD_W, DEFAULT_BOARD_H);
   clearCanvas(ctx);
   clearPreview();
   for (const op of list) applyOp(ctx, op);
   drawMarquee(selectionRect);
+  fitStage();
 }
 
 function markDirty() {
@@ -719,8 +742,8 @@ function startText(point) {
   commitText();
   pendingText = point;
   const rect = board.getBoundingClientRect();
-  const scaleX = rect.width / BOARD_W;
-  const scaleY = rect.height / BOARD_H;
+  const scaleX = rect.width / boardW;
+  const scaleY = rect.height / boardH;
   textBox.hidden = false;
   textBox.value = "";
   textBox.style.left = `${point.x * scaleX}px`;

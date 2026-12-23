@@ -72,7 +72,8 @@ let handleDrag = null;
 let selectionRect = null;
 let selectionClipboard = null;
 let selectionDrag = null;
-const pasteImages = new Map();
+let pastePoint = null;
+const pasteCanvases = new Map();
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -592,22 +593,17 @@ function applyMove(target, op) {
   target.restore();
 }
 
-function pasteImage(op) {
-  const cached = pasteImages.get(op.id);
-  if (cached) return cached.complete && cached.naturalWidth ? cached : null;
-  const image = new Image();
-  image.onload = () => replay();
-  image.src = op.image;
-  pasteImages.set(op.id, image);
-  return image.complete && image.naturalWidth ? image : null;
+function pasteSource(op) {
+  if (op.image) return op.image;
+  if (!op.imageId) return null;
+  const source = ops.find((item) => item.id === op.imageId && item.image);
+  return source ? source.image : null;
 }
 
-function applyPaste(target, op) {
-  const image = pasteImage(op);
-  if (!image) return;
+function transparentPasteCanvas(image, width, height) {
   const piece = document.createElement("canvas");
-  piece.width = Math.max(1, Math.round(op.w));
-  piece.height = Math.max(1, Math.round(op.h));
+  piece.width = Math.max(1, Math.round(width));
+  piece.height = Math.max(1, Math.round(height));
   const pieceCtx = piece.getContext("2d");
   pieceCtx.drawImage(image, 0, 0, piece.width, piece.height);
   const pixels = pieceCtx.getImageData(0, 0, piece.width, piece.height);
@@ -616,6 +612,34 @@ function applyPaste(target, op) {
     if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) data[i + 3] = 0;
   }
   pieceCtx.putImageData(pixels, 0, 0);
+  return piece;
+}
+
+function pasteCanvas(op) {
+  const key = op.imageId || op.id;
+  const cached = pasteCanvases.get(key);
+  if (cached instanceof HTMLCanvasElement) return cached;
+  if (cached === "loading") return null;
+  const source = pasteSource(op);
+  if (!source) return null;
+  const image = new Image();
+  pasteCanvases.set(key, "loading");
+  image.onload = () => {
+    pasteCanvases.set(key, transparentPasteCanvas(image, op.w, op.h));
+    replay();
+  };
+  image.src = source;
+  if (image.complete && image.naturalWidth) {
+    const canvas = transparentPasteCanvas(image, op.w, op.h);
+    pasteCanvases.set(key, canvas);
+    return canvas;
+  }
+  return null;
+}
+
+function applyPaste(target, op) {
+  const piece = pasteCanvas(op);
+  if (!piece) return;
   target.drawImage(piece, op.x, op.y, op.w, op.h);
 }
 
@@ -683,6 +707,9 @@ function applyOp(target, op) {
   }
   if (op.t === "move") {
     applyMove(target, op);
+    return;
+  }
+  if (op.t === "paste-image") {
     return;
   }
   if (op.t === "paste") {
@@ -761,7 +788,7 @@ async function loadBoard() {
     if (!response.ok) return;
     const payload = await response.json();
     if (dirty) return;
-    if ((payload.version || 0) >= version) {
+    if ((payload.version || 0) > version) {
       applyingRemote = true;
       ops = Array.isArray(payload.ops) ? payload.ops : [];
       version = payload.version || 0;
@@ -779,9 +806,15 @@ async function loadBoard() {
 }
 
 function commitOp(op) {
+  commitOps([op]);
+}
+
+function commitOps(nextOps) {
   pushHistory();
-  ops.push(op);
-  applyOp(ctx, op);
+  for (const op of nextOps) {
+    ops.push(op);
+    applyOp(ctx, op);
+  }
   markDirty();
 }
 
@@ -1093,11 +1126,11 @@ function copySelection() {
   piece.height = Math.max(1, Math.round(rect.h));
   piece.getContext("2d").drawImage(board, rect.x, rect.y, rect.w, rect.h, 0, 0, piece.width, piece.height);
   selectionClipboard = {
-    x: rect.x,
-    y: rect.y,
     w: rect.w,
     h: rect.h,
     image: piece.toDataURL("image/png"),
+    imageId: null,
+    canvas: piece,
   };
   setStatus("Copied selection");
   return true;
@@ -1107,20 +1140,35 @@ function pasteSelection() {
   if (tool !== "select" || !selectionClipboard) return false;
   const width = selectionClipboard.w;
   const height = selectionClipboard.h;
-  const x = Math.max(0, Math.min(boardW - width, selectionClipboard.x + 16));
-  const y = Math.max(0, Math.min(boardH - height, selectionClipboard.y + 16));
-  commitOp({
+  const cursor = pastePoint || { x: 0, y: 0 };
+  const x = Math.max(0, Math.min(boardW - width, cursor.x));
+  const y = Math.max(0, Math.min(boardH - height, cursor.y));
+  const nextOps = [];
+  if (!selectionClipboard.imageId) {
+    selectionClipboard.imageId = uid();
+    nextOps.push({
+      id: selectionClipboard.imageId,
+      t: "paste-image",
+      image: selectionClipboard.image,
+    });
+  }
+  const pasteOp = {
     id: uid(),
     t: "paste",
+    imageId: selectionClipboard.imageId,
     x,
     y,
     w: width,
     h: height,
-    image: selectionClipboard.image,
-  });
+  };
+  if (selectionClipboard.canvas) {
+    pasteCanvases.set(selectionClipboard.imageId, transparentPasteCanvas(selectionClipboard.canvas, width, height));
+  }
+  nextOps.push(pasteOp);
+  commitOps(nextOps);
   selectionRect = { x, y, w: width, h: height };
   showSelection();
-  setStatus("Pasted selection. Drag to move it.");
+  setStatus("Pasted under the pointer. Drag to move it.");
   return true;
 }
 
@@ -1299,7 +1347,10 @@ fillModeSelect.addEventListener("change", () => {
 });
 
 board.addEventListener("pointerdown", beginDraw);
-board.addEventListener("pointermove", moveDraw);
+board.addEventListener("pointermove", (event) => {
+  pastePoint = canvasPoint(event);
+  moveDraw(event);
+});
 board.addEventListener("pointerup", endDraw);
 board.addEventListener("pointercancel", endDraw);
 board.addEventListener("lostpointercapture", endDraw);

@@ -198,6 +198,24 @@ button {
 }
 
 .tool-btn.tall { width: 36px; height: 52px; }
+.tool-btn.labeled {
+  flex-direction: column;
+  gap: 1px;
+  width: auto;
+  min-width: 46px;
+  height: auto;
+  min-height: 40px;
+  padding: 3px 5px 2px;
+  color: #3b3b3b;
+  font-size: 10px;
+  line-height: 1.1;
+}
+.tool-btn.labeled.tall {
+  width: 52px;
+  height: auto;
+  min-height: 62px;
+}
+.selection-tools .stack { gap: 3px; }
 .shapes-grid .tool-btn { width: 24px; height: 24px; }
 .shapes-grid .tool-btn svg { width: 16px; height: 16px; }
 

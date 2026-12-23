@@ -70,6 +70,9 @@ let zoom = 1;
 let zoomMode = "fit";
 let handleDrag = null;
 let selectionRect = null;
+let selectionClipboard = null;
+let selectionDrag = null;
+const pasteImages = new Map();
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -580,6 +583,42 @@ function applyCrop(target, op) {
   target.drawImage(src, rect.x, rect.y, rect.w, rect.h, rect.x, rect.y, rect.w, rect.h);
 }
 
+function applyMove(target, op) {
+  const src = snapshotCanvas(target);
+  target.save();
+  target.fillStyle = op.color || "#ffffff";
+  target.fillRect(op.x, op.y, op.w, op.h);
+  target.drawImage(src, op.x, op.y, op.w, op.h, op.x + op.dx, op.y + op.dy, op.w, op.h);
+  target.restore();
+}
+
+function pasteImage(op) {
+  const cached = pasteImages.get(op.id);
+  if (cached) return cached.complete && cached.naturalWidth ? cached : null;
+  const image = new Image();
+  image.onload = () => replay();
+  image.src = op.image;
+  pasteImages.set(op.id, image);
+  return image.complete && image.naturalWidth ? image : null;
+}
+
+function applyPaste(target, op) {
+  const image = pasteImage(op);
+  if (!image) return;
+  const piece = document.createElement("canvas");
+  piece.width = Math.max(1, Math.round(op.w));
+  piece.height = Math.max(1, Math.round(op.h));
+  const pieceCtx = piece.getContext("2d");
+  pieceCtx.drawImage(image, 0, 0, piece.width, piece.height);
+  const pixels = pieceCtx.getImageData(0, 0, piece.width, piece.height);
+  const data = pixels.data;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) data[i + 3] = 0;
+  }
+  pieceCtx.putImageData(pixels, 0, 0);
+  target.drawImage(piece, op.x, op.y, op.w, op.h);
+}
+
 function applyTransform(target, op) {
   if (op.kind === "rotate-right" || op.kind === "rotate-left") {
     const src = snapshotCanvas(target);
@@ -640,6 +679,14 @@ function applyOp(target, op) {
   }
   if (op.t === "crop") {
     applyCrop(target, op);
+    return;
+  }
+  if (op.t === "move") {
+    applyMove(target, op);
+    return;
+  }
+  if (op.t === "paste") {
+    applyPaste(target, op);
     return;
   }
   if (op.t === "transform") {
@@ -811,8 +858,13 @@ function beginDraw(event) {
   activePointerId = event.pointerId;
   board.setPointerCapture(event.pointerId);
 
-  if (tool === "select" || tool === "crop") {
-    currentOp = { t: tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+  if (tool === "select") {
+    if (selectionRect && pointInSelection(point, selectionRect)) {
+      currentOp = { t: "move-selection" };
+      selectionDrag = startSelectionDrag(point);
+      return;
+    }
+    currentOp = { t: "select", x1: point.x, y1: point.y, x2: point.x, y2: point.y };
     selectionRect = null;
     clearPreview();
     return;
@@ -865,11 +917,15 @@ function moveDraw(event) {
   if (!drawing || event.pointerId !== activePointerId || !currentOp) return;
   event.preventDefault();
   const point = canvasPoint(event);
-  if (currentOp.t === "select" || currentOp.t === "crop") {
+  if (currentOp.t === "select") {
     currentOp.x2 = point.x;
     currentOp.y2 = point.y;
     clearPreview();
     drawMarquee(normalizeRect(currentOp.x1, currentOp.y1, currentOp.x2, currentOp.y2));
+    return;
+  }
+  if (currentOp.t === "move-selection" && selectionDrag) {
+    previewSelectionDrag(point);
     return;
   }
   if (currentOp.t === "shape") {
@@ -908,18 +964,12 @@ function endDraw(event) {
     const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
     selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
     showSelection();
-    setStatus(selectionRect ? "Selection ready. Press Delete to clear it." : "Synced");
+    setStatus(selectionRect ? "Selection ready. Drag to move it, or use Ctrl+C, Ctrl+V, and Delete." : "Synced");
     return;
   }
 
-  if (op.t === "crop") {
-    const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
-    selectionRect = null;
-    if (rect.w >= 2 && rect.h >= 2) {
-      commitOp({ id: uid(), t: "crop", x: rect.x, y: rect.y, w: rect.w, h: rect.h });
-    } else {
-      showSelection();
-    }
+  if (op.t === "move-selection") {
+    finishSelectionDrag();
     return;
   }
 
@@ -956,6 +1006,122 @@ function redo() {
   selectionRect = null;
   replay();
   markDirty();
+}
+
+function pointInSelection(point, rect) {
+  return point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
+}
+
+function startSelectionDrag(point) {
+  const rect = selectionRect;
+  const piece = document.createElement("canvas");
+  piece.width = Math.max(1, Math.round(rect.w));
+  piece.height = Math.max(1, Math.round(rect.h));
+  piece.getContext("2d").drawImage(board, rect.x, rect.y, rect.w, rect.h, 0, 0, piece.width, piece.height);
+  return {
+    rect: { ...rect },
+    startX: point.x,
+    startY: point.y,
+    dx: 0,
+    dy: 0,
+    boardSnapshot: snapshotCanvas(ctx),
+    piece,
+  };
+}
+
+function clampSelectionMove(rect, dx, dy) {
+  const nextX = Math.max(0, Math.min(boardW - rect.w, rect.x + dx));
+  const nextY = Math.max(0, Math.min(boardH - rect.h, rect.y + dy));
+  return { dx: nextX - rect.x, dy: nextY - rect.y };
+}
+
+function previewSelectionDrag(point) {
+  const drag = selectionDrag;
+  const moved = clampSelectionMove(drag.rect, point.x - drag.startX, point.y - drag.startY);
+  drag.dx = moved.dx;
+  drag.dy = moved.dy;
+  ctx.drawImage(drag.boardSnapshot, 0, 0);
+  ctx.save();
+  ctx.fillStyle = color2;
+  ctx.fillRect(drag.rect.x, drag.rect.y, drag.rect.w, drag.rect.h);
+  ctx.drawImage(drag.piece, drag.rect.x + drag.dx, drag.rect.y + drag.dy, drag.rect.w, drag.rect.h);
+  ctx.restore();
+  clearPreview();
+  drawMarquee({
+    x: drag.rect.x + drag.dx,
+    y: drag.rect.y + drag.dy,
+    w: drag.rect.w,
+    h: drag.rect.h,
+  });
+}
+
+function finishSelectionDrag() {
+  const drag = selectionDrag;
+  selectionDrag = null;
+  if (!drag) return;
+  ctx.drawImage(drag.boardSnapshot, 0, 0);
+  if (!drag.dx && !drag.dy) {
+    showSelection();
+    return;
+  }
+  commitOp({
+    id: uid(),
+    t: "move",
+    x: drag.rect.x,
+    y: drag.rect.y,
+    w: drag.rect.w,
+    h: drag.rect.h,
+    dx: drag.dx,
+    dy: drag.dy,
+    color: color2,
+  });
+  selectionRect = {
+    x: drag.rect.x + drag.dx,
+    y: drag.rect.y + drag.dy,
+    w: drag.rect.w,
+    h: drag.rect.h,
+  };
+  showSelection();
+  setStatus("Moved selection");
+}
+
+function copySelection() {
+  if (tool !== "select" || !selectionRect) return false;
+  const rect = selectionRect;
+  const piece = document.createElement("canvas");
+  piece.width = Math.max(1, Math.round(rect.w));
+  piece.height = Math.max(1, Math.round(rect.h));
+  piece.getContext("2d").drawImage(board, rect.x, rect.y, rect.w, rect.h, 0, 0, piece.width, piece.height);
+  selectionClipboard = {
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    image: piece.toDataURL("image/png"),
+  };
+  setStatus("Copied selection");
+  return true;
+}
+
+function pasteSelection() {
+  if (tool !== "select" || !selectionClipboard) return false;
+  const width = selectionClipboard.w;
+  const height = selectionClipboard.h;
+  const x = Math.max(0, Math.min(boardW - width, selectionClipboard.x + 16));
+  const y = Math.max(0, Math.min(boardH - height, selectionClipboard.y + 16));
+  commitOp({
+    id: uid(),
+    t: "paste",
+    x,
+    y,
+    w: width,
+    h: height,
+    image: selectionClipboard.image,
+  });
+  selectionRect = { x, y, w: width, h: height };
+  showSelection();
+  setStatus("Pasted selection. Drag to move it.");
+  return true;
 }
 
 function deleteSelection() {
@@ -1161,9 +1327,21 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     redo();
   }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+    if (pendingText || event.target === textBox) return;
+    if (!copySelection()) return;
+    event.preventDefault();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
+    if (pendingText || event.target === textBox) return;
+    if (!pasteSelection()) return;
+    event.preventDefault();
+    return;
+  }
   if (event.key === "Delete" || event.key === "Backspace") {
     if (pendingText || event.target === textBox) return;
-    if (!selectionRect) return;
+    if (tool !== "select" || !selectionRect) return;
     event.preventDefault();
     deleteSelection();
   }

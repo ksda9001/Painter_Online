@@ -157,10 +157,32 @@ function updateBrushButton(next) {
   brushMain.setAttribute("aria-label", brushMain.title);
 }
 
+function toolIconSource(next) {
+  if (BRUSH_TOOLS.has(next)) {
+    return document.querySelector(`#brushMenu [data-tool="${next}"] svg`);
+  }
+  return document.querySelector(`.tool-btn[data-tool="${next}"] svg`);
+}
+
+function toolLabel(next) {
+  if (BRUSH_LABELS[next]) return BRUSH_LABELS[next];
+  const button = document.querySelector(`.tool-btn[data-tool="${next}"]`);
+  return button?.getAttribute("title") || next;
+}
+
+function updateRailIcon(next) {
+  const railIcon = document.getElementById("sizeRailIcon");
+  const icon = toolIconSource(next);
+  if (!railIcon || !icon) return;
+  railIcon.innerHTML = icon.outerHTML;
+  railIcon.title = toolLabel(next);
+}
+
 function setTool(next) {
   commitText();
   tool = next;
   if (BRUSH_TOOLS.has(next)) updateBrushButton(next);
+  updateRailIcon(next);
   document.querySelectorAll("[data-tool]").forEach((button) => {
     const isBrushMain = button.id === "brushMain";
     button.classList.toggle("active", isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool);

@@ -16,6 +16,8 @@ const SHAPE_TOOLS = new Set([
   "righttriangle", "diamond", "pentagon", "hexagon", "arrow",
 ]);
 
+const BRUSH_TOOLS = new Set(["brush", "marker", "calligraphy", "airbrush", "crayon"]);
+
 const board = document.getElementById("board");
 const preview = document.getElementById("preview");
 const stage = document.getElementById("stage");
@@ -24,11 +26,15 @@ const ribbon = document.getElementById("ribbon");
 const textBox = document.getElementById("textBox");
 const statusEl = document.getElementById("status");
 const sizeSelect = document.getElementById("size");
+const sizeSlider = document.getElementById("sizeSlider");
 const fillModeSelect = document.getElementById("fillMode");
 const paletteEl = document.getElementById("palette");
 const customColor = document.getElementById("customColor");
 const color1Swatch = document.getElementById("color1Swatch");
 const color2Swatch = document.getElementById("color2Swatch");
+const zoomSelect = document.getElementById("zoomSelect");
+const zoomSlider = document.getElementById("zoomSlider");
+const zoomSliderLeft = document.getElementById("zoomSliderLeft");
 
 const ctx = board.getContext("2d", { willReadFrequently: true });
 const previewCtx = preview.getContext("2d");
@@ -57,6 +63,10 @@ let saveTimer = 0;
 let dirty = false;
 let applyingRemote = false;
 let pendingText = null;
+let zoom = 1;
+let zoomMode = "fit";
+let handleDrag = null;
+let selectionRect = null;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -77,7 +87,30 @@ function uid() {
 }
 
 function currentSize() {
-  return Number(sizeSelect.value) || 3;
+  return Number(sizeSelect.value) || Number(sizeSlider.value) || 3;
+}
+
+function updateVerticalKnob(input) {
+  const knob = input.parentElement?.querySelector(".vslider-knob");
+  if (!knob) return;
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const ratio = (Number(input.value) - min) / Math.max(1, max - min);
+  knob.style.top = `${(1 - ratio) * 100}%`;
+}
+
+function syncSizeControls(value) {
+  const next = String(value);
+  if (![...sizeSelect.options].some((option) => option.value === next)) {
+    const option = document.createElement("option");
+    option.value = next;
+    option.textContent = `${next} px`;
+    sizeSelect.appendChild(option);
+  }
+  sizeSelect.value = next;
+  sizeSlider.value = next;
+  size = Number(next) || 3;
+  updateVerticalKnob(sizeSlider);
 }
 
 function strokeColor(button) {
@@ -109,21 +142,79 @@ function setTool(next) {
   commitText();
   tool = next;
   document.querySelectorAll("[data-tool]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tool === tool);
+    const isBrushMain = button.id === "brushMain";
+    button.classList.toggle("active", isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool);
   });
-  board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : "crosshair";
+  board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : tool === "magnifier" ? "zoom-in" : "crosshair";
+}
+
+function normalizeRect(x1, y1, x2, y2) {
+  const left = Math.max(0, Math.min(BOARD_W, Math.min(x1, x2)));
+  const top = Math.max(0, Math.min(BOARD_H, Math.min(y1, y2)));
+  const right = Math.max(0, Math.min(BOARD_W, Math.max(x1, x2)));
+  const bottom = Math.max(0, Math.min(BOARD_H, Math.max(y1, y2)));
+  return { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) };
+}
+
+function drawMarquee(rect) {
+  if (!rect || rect.w < 1 || rect.h < 1) return;
+  previewCtx.save();
+  previewCtx.strokeStyle = "#333333";
+  previewCtx.lineWidth = 1;
+  previewCtx.setLineDash([6, 4]);
+  previewCtx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w, rect.h);
+  previewCtx.restore();
+}
+
+function showSelection() {
+  clearPreview();
+  drawMarquee(selectionRect);
+}
+
+function snapshotCanvas(target) {
+  const copy = document.createElement("canvas");
+  copy.width = BOARD_W;
+  copy.height = BOARD_H;
+  copy.getContext("2d").drawImage(target.canvas, 0, 0);
+  return copy;
+}
+
+function fitZoom() {
+  const availW = Math.max(80, workspace.clientWidth - 56);
+  const availH = Math.max(80, workspace.clientHeight - 56);
+  return Math.min(availW / BOARD_W, availH / BOARD_H, 1);
+}
+
+function updateZoomUi() {
+  const percent = Math.round(zoom * 100);
+  zoomSlider.value = String(percent);
+  zoomSliderLeft.value = String(percent);
+  let option = [...zoomSelect.options].find((item) => item.value === String(percent));
+  if (!option) {
+    option = document.createElement("option");
+    option.value = String(percent);
+    option.textContent = `${percent}%`;
+    zoomSelect.appendChild(option);
+  }
+  zoomSelect.value = String(percent);
+  updateVerticalKnob(zoomSliderLeft);
+}
+
+function applyZoom() {
+  stage.style.width = `${Math.round(BOARD_W * zoom)}px`;
+  stage.style.height = `${Math.round(BOARD_H * zoom)}px`;
+  updateZoomUi();
+}
+
+function setZoom(next, mode = "manual") {
+  zoomMode = mode;
+  zoom = Math.max(0.25, Math.min(4, next));
+  applyZoom();
 }
 
 function fitStage() {
-  const ribbonHeight = ribbon.getBoundingClientRect().height;
-  document.documentElement.style.setProperty("--ribbon-height", `${ribbonHeight}px`);
-  const availW = Math.max(120, workspace.clientWidth - 24);
-  const availH = Math.max(120, workspace.clientHeight - 24);
-  const scale = Math.min(availW / BOARD_W, availH / BOARD_H, 1);
-  const cssW = Math.round(BOARD_W * scale);
-  const cssH = Math.round(BOARD_H * scale);
-  stage.style.width = `${cssW}px`;
-  stage.style.height = `${cssH}px`;
+  if (zoomMode === "fit") zoom = fitZoom();
+  applyZoom();
 }
 
 function canvasPoint(event) {
@@ -416,6 +507,49 @@ function hexToRgba(hex) {
   };
 }
 
+function applyClearRect(target, op) {
+  const rect = normalizeRect(op.x, op.y, op.x + op.w, op.y + op.h);
+  target.save();
+  target.fillStyle = op.color || "#ffffff";
+  target.fillRect(rect.x, rect.y, rect.w, rect.h);
+  target.restore();
+}
+
+function applyCrop(target, op) {
+  const rect = normalizeRect(op.x, op.y, op.x + op.w, op.y + op.h);
+  if (rect.w < 1 || rect.h < 1) return;
+  const src = snapshotCanvas(target);
+  clearCanvas(target);
+  target.drawImage(src, rect.x, rect.y, rect.w, rect.h, rect.x, rect.y, rect.w, rect.h);
+}
+
+function applyTransform(target, op) {
+  const src = snapshotCanvas(target);
+  clearCanvas(target);
+  target.save();
+  if (op.kind === "flip-h") {
+    target.translate(BOARD_W, 0);
+    target.scale(-1, 1);
+    target.drawImage(src, 0, 0);
+  } else if (op.kind === "flip-v") {
+    target.translate(0, BOARD_H);
+    target.scale(1, -1);
+    target.drawImage(src, 0, 0);
+  } else if (op.kind === "rotate-right" || op.kind === "rotate-left") {
+    const scale = Math.min(BOARD_W / BOARD_H, BOARD_H / BOARD_W);
+    target.translate(BOARD_W / 2, BOARD_H / 2);
+    target.rotate(op.kind === "rotate-right" ? Math.PI / 2 : -Math.PI / 2);
+    target.scale(scale, scale);
+    target.drawImage(src, -BOARD_W / 2, -BOARD_H / 2);
+  } else if (op.kind === "resize") {
+    const scale = Number(op.scale) || 0.9;
+    const width = BOARD_W * scale;
+    const height = BOARD_H * scale;
+    target.drawImage(src, (BOARD_W - width) / 2, (BOARD_H - height) / 2, width, height);
+  }
+  target.restore();
+}
+
 function applyOp(target, op) {
   if (op.t === "clear") {
     clearCanvas(target);
@@ -435,6 +569,18 @@ function applyOp(target, op) {
   }
   if (op.t === "text") {
     drawText(target, op);
+    return;
+  }
+  if (op.t === "clear-rect") {
+    applyClearRect(target, op);
+    return;
+  }
+  if (op.t === "crop") {
+    applyCrop(target, op);
+    return;
+  }
+  if (op.t === "transform") {
+    applyTransform(target, op);
   }
 }
 
@@ -442,11 +588,12 @@ function replay(list = ops) {
   clearCanvas(ctx);
   clearPreview();
   for (const op of list) applyOp(ctx, op);
+  drawMarquee(selectionRect);
 }
 
 function markDirty() {
   dirty = true;
-  setStatus("未同步");
+  setStatus("Unsaved");
   scheduleSave();
 }
 
@@ -482,16 +629,16 @@ async function saveBoard() {
     }
 
     if (!response.ok) {
-      setStatus("同步失败");
+      setStatus("Sync failed");
       return;
     }
     const payload = await response.json();
     version = payload.version;
     syncedCount = ops.length;
     dirty = false;
-    setStatus("已同步");
+    setStatus("Synced");
   } catch {
-    setStatus("本地绘制");
+    setStatus("Drawing locally");
   }
 }
 
@@ -509,12 +656,13 @@ async function loadBoard() {
       syncedCount = ops.length;
       undoStack = [];
       redoStack = [];
+      selectionRect = null;
       replay();
       applyingRemote = false;
-      setStatus("已同步");
+      setStatus("Synced");
     }
   } catch {
-    setStatus("本地绘制");
+    setStatus("Drawing locally");
   }
 }
 
@@ -581,6 +729,10 @@ function beginDraw(event) {
     pickColor(point, button);
     return;
   }
+  if (tool === "magnifier") {
+    setZoom(button === 2 ? zoom / 1.25 : zoom * 1.25);
+    return;
+  }
   if (tool === "fill") {
     commitOp({ id: uid(), t: "fill", x: point.x, y: point.y, color: strokeColor(button) });
     return;
@@ -593,6 +745,13 @@ function beginDraw(event) {
   drawing = true;
   activePointerId = event.pointerId;
   board.setPointerCapture(event.pointerId);
+
+  if (tool === "select" || tool === "crop") {
+    currentOp = { t: tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+    selectionRect = null;
+    clearPreview();
+    return;
+  }
 
   if (SHAPE_TOOLS.has(tool)) {
     if (tool === "curve" && curveStep === 1 && curveBase) {
@@ -641,6 +800,13 @@ function moveDraw(event) {
   if (!drawing || event.pointerId !== activePointerId || !currentOp) return;
   event.preventDefault();
   const point = canvasPoint(event);
+  if (currentOp.t === "select" || currentOp.t === "crop") {
+    currentOp.x2 = point.x;
+    currentOp.y2 = point.y;
+    clearPreview();
+    drawMarquee(normalizeRect(currentOp.x1, currentOp.y1, currentOp.x2, currentOp.y2));
+    return;
+  }
   if (currentOp.t === "shape") {
     if (tool === "curve" && curveStep === 1) {
       currentOp.cx = point.x;
@@ -673,6 +839,25 @@ function endDraw(event) {
   const op = currentOp;
   currentOp = null;
 
+  if (op.t === "select") {
+    const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
+    selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
+    showSelection();
+    setStatus(selectionRect ? "Selection ready. Press Delete to clear it." : "Synced");
+    return;
+  }
+
+  if (op.t === "crop") {
+    const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
+    selectionRect = null;
+    if (rect.w >= 2 && rect.h >= 2) {
+      commitOp({ id: uid(), t: "crop", x: rect.x, y: rect.y, w: rect.w, h: rect.h });
+    } else {
+      showSelection();
+    }
+    return;
+  }
+
   if (op.t === "shape" && op.shape === "curve") {
     if (curveStep === 0) {
       curveStep = 1;
@@ -680,7 +865,7 @@ function endDraw(event) {
       currentOp = op;
       applyOp(previewCtx, op);
       drawing = false;
-      setStatus("再拖一次调整曲线");
+      setStatus("Drag again to bend the curve");
       return;
     }
     curveStep = 0;
@@ -694,6 +879,7 @@ function undo() {
   if (!undoStack.length) return;
   redoStack.push(cloneOps(ops));
   ops = undoStack.pop();
+  selectionRect = null;
   replay();
   markDirty();
 }
@@ -702,15 +888,44 @@ function redo() {
   if (!redoStack.length) return;
   undoStack.push(cloneOps(ops));
   ops = redoStack.pop();
+  selectionRect = null;
   replay();
   markDirty();
 }
 
+function deleteSelection() {
+  if (!selectionRect) {
+    setStatus("Select an area first");
+    return;
+  }
+  const rect = selectionRect;
+  selectionRect = null;
+  commitOp({
+    id: uid(),
+    t: "clear-rect",
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    color: color2,
+  });
+  clearPreview();
+}
+
+function applyImageAction(kind) {
+  commitText();
+  selectionRect = null;
+  const op = { id: uid(), t: "transform", kind };
+  if (kind === "resize") op.scale = 0.9;
+  commitOp(op);
+}
+
 function newBoard() {
-  if (!window.confirm("清空画板？所有设备上的画面都会被清除。")) return;
+  if (!window.confirm("Clear the canvas? This removes the drawing on every device.")) return;
   commitText();
   pushHistory();
   ops = [{ id: uid(), t: "clear" }];
+  selectionRect = null;
   replay();
   markDirty();
 }
@@ -734,9 +949,56 @@ document.querySelectorAll("[data-tool]").forEach((button) => {
   button.addEventListener("click", () => setTool(button.dataset.tool));
 });
 
-document.querySelector("[data-action='new']").addEventListener("click", newBoard);
-document.querySelector("[data-action='undo']").addEventListener("click", undo);
-document.querySelector("[data-action='redo']").addEventListener("click", redo);
+function closeMenus() {
+  document.querySelectorAll(".menu-panel").forEach((panel) => {
+    panel.hidden = true;
+  });
+}
+
+function savePng() {
+  const link = document.createElement("a");
+  link.download = "paint.png";
+  link.href = board.toDataURL("image/png");
+  link.click();
+}
+
+document.querySelectorAll("[data-menu]").forEach((button) => {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const panel = document.querySelector(`[data-panel="${button.dataset.menu}"]`);
+    const open = panel.hidden;
+    closeMenus();
+    panel.hidden = !open;
+  });
+});
+
+document.getElementById("brushMenuBtn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const menu = document.getElementById("brushMenu");
+  const open = menu.hidden;
+  closeMenus();
+  menu.hidden = !open;
+});
+
+document.addEventListener("click", closeMenus);
+
+document.querySelectorAll("[data-action='new']").forEach((button) => button.addEventListener("click", newBoard));
+document.querySelectorAll("[data-action='undo']").forEach((button) => button.addEventListener("click", undo));
+document.querySelectorAll("[data-action='redo']").forEach((button) => button.addEventListener("click", redo));
+document.querySelectorAll("[data-action='save']").forEach((button) => button.addEventListener("click", savePng));
+document.querySelectorAll("[data-action='zoom-in']").forEach((button) => button.addEventListener("click", () => setZoom(zoom * 1.25)));
+document.querySelectorAll("[data-action='zoom-out']").forEach((button) => button.addEventListener("click", () => setZoom(zoom / 1.25)));
+document.querySelectorAll("[data-action='zoom-100']").forEach((button) => button.addEventListener("click", () => setZoom(1)));
+document.querySelectorAll("[data-action='zoom-fit']").forEach((button) => button.addEventListener("click", () => {
+  zoomMode = "fit";
+  fitStage();
+}));
+document.querySelectorAll("[data-action='delete-selection']").forEach((button) => button.addEventListener("click", deleteSelection));
+document.querySelectorAll("[data-action='rotate-right']").forEach((button) => button.addEventListener("click", () => applyImageAction("rotate-right")));
+document.querySelectorAll("[data-action='rotate-left']").forEach((button) => button.addEventListener("click", () => applyImageAction("rotate-left")));
+document.querySelectorAll("[data-action='flip-h']").forEach((button) => button.addEventListener("click", () => applyImageAction("flip-h")));
+document.querySelectorAll("[data-action='flip-v']").forEach((button) => button.addEventListener("click", () => applyImageAction("flip-v")));
+document.querySelectorAll("[data-action='resize']").forEach((button) => button.addEventListener("click", () => applyImageAction("resize")));
 
 document.getElementById("color1Btn").addEventListener("click", () => {
   activeColorSlot = 1;
@@ -749,7 +1011,30 @@ document.getElementById("color2Btn").addEventListener("click", () => {
 
 customColor.addEventListener("input", () => setActiveColor(customColor.value));
 sizeSelect.addEventListener("change", () => {
-  size = currentSize();
+  syncSizeControls(sizeSelect.value);
+});
+sizeSlider.addEventListener("input", () => {
+  syncSizeControls(sizeSlider.value);
+});
+zoomSelect.addEventListener("change", () => setZoom(Number(zoomSelect.value) / 100));
+zoomSlider.addEventListener("input", () => setZoom(Number(zoomSlider.value) / 100));
+zoomSliderLeft.addEventListener("input", () => setZoom(Number(zoomSliderLeft.value) / 100));
+
+document.querySelectorAll("[data-handle]").forEach((handle) => {
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handleDrag = { x: event.clientX, y: event.clientY, zoom };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!handleDrag) return;
+    const delta = ((event.clientX - handleDrag.x) + (event.clientY - handleDrag.y)) / 240;
+    setZoom(handleDrag.zoom + delta);
+  });
+  handle.addEventListener("pointerup", () => {
+    handleDrag = null;
+  });
 });
 fillModeSelect.addEventListener("change", () => {
   fillMode = fillModeSelect.value;
@@ -784,6 +1069,16 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     redo();
   }
+  if (event.key === "Delete" || event.key === "Backspace") {
+    if (pendingText || event.target === textBox) return;
+    if (!selectionRect) return;
+    event.preventDefault();
+    deleteSelection();
+  }
+  if (event.key === "Escape" && selectionRect) {
+    selectionRect = null;
+    clearPreview();
+  }
 });
 
 window.addEventListener("resize", fitStage);
@@ -793,8 +1088,10 @@ window.addEventListener("resize", fitStage);
 
 updateColorUi();
 setTool("pencil");
+syncSizeControls(sizeSelect.value);
 replay();
 fitStage();
+requestAnimationFrame(() => fitStage());
 loadBoard();
 setInterval(() => {
   if (dirty) saveBoard();

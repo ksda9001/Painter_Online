@@ -1,51 +1,57 @@
 # Painter_Online
 
-一个在线画图板，打开后即可直接画画。没有账号和密码，任何人打开同一页面都能看到并继续编辑同一幅画。画面保存在 Cloudflare 上，其他设备打开后会同步看到。
+An online Paint-style drawing board. Open the page and start drawing immediately. There is no account or password. Anyone who opens the same page sees and can continue the same drawing. The picture is stored on Cloudflare and syncs across devices.
 
-工具接近 Windows 画图：铅笔、刷子、马克笔、书法笔、喷枪、蜡笔、橡皮、填充、取色、文字，以及直线、曲线、矩形、圆角矩形、椭圆、三角形、直角三角形、菱形、五边形、六边形和箭头。可以选调色板颜色或自定义颜色，也可以改粗细、撤销、重做和新建。
+The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Selection, Image, Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom.
 
-颜色 1 是前景色，颜色 2 是背景色。左键使用颜色 1，右键使用颜色 2。橡皮使用颜色 2。
+Tools include pencil, fill, text, eraser, color picker, magnifier, brush styles (brush, marker, calligraphy pen, airbrush, crayon), and shapes (line, curve, rectangle, rounded rectangle, ellipse, triangle, right triangle, diamond, pentagon, hexagon, and arrow). You can choose palette colors or a custom color, change size, undo, redo, clear with New, and save a PNG copy.
 
-同时在两台设备上画画时，后保存的一方如果发现版本冲突，会把双方的新笔画合并，避免直接覆盖掉另一台设备刚画的内容。
+Selection lets you drag a rectangle. Delete selection fills that area with Color 2. Crop keeps the selected area and clears the rest of the canvas. Image can rotate left or right, flip horizontally or vertically, and resize the drawing to 90% of its current size. Rotate fits the turned picture onto the shared 1600 × 1000 canvas. Crop and resize keep that same canvas size so every device stays aligned.
 
-## 本地预览
+Color 1 is the foreground color and Color 2 is the background color. Left click uses Color 1. Right click uses Color 2. The eraser uses Color 2.
 
-共享保存依赖 Cloudflare Pages Functions 和 KV。只开普通静态服务器时，页面可以打开并画画，但无法同步到其他设备。
+If two devices save at the same time, a version conflict merges the new strokes from both devices instead of silently replacing the other device's work.
 
-本地完整预览需要 Node.js，并在仓库根目录执行：
+The shared canvas size stays 1600 × 1000 px so every device sees the same picture. Canvas handles and the zoom controls change the view, not the stored canvas size.
+
+## Local preview
+
+Shared saving needs Cloudflare Pages Functions and KV. A plain static server can open the page, but it cannot sync to other devices.
+
+For a full local preview, install Node.js and run this from the repository root:
 
 ```bash
 npx wrangler pages dev public --kv PAINTER
 ```
 
-然后打开命令输出里的本地地址。`--kv PAINTER` 会在本地模拟名为 `PAINTER` 的 KV 绑定。
+Then open the local address printed by the command. `--kv PAINTER` simulates a KV binding named `PAINTER`.
 
-## 部署到 Cloudflare Pages
+## Deploy to Cloudflare Pages
 
-1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/)，打开 **Workers & Pages**。
-2. 选择 **Create application**，再进入 **Pages**，选择 **Import an existing Git repository**（导入现有 Git 仓库）。
-3. 授权并选中本仓库 `Painter_Online`，然后开始设置。
-4. 在构建与部署设置中填写：
+1. Sign in to the [Cloudflare Dashboard](https://dash.cloudflare.com/) and open **Workers & Pages**.
+2. Choose **Create application**, open **Pages**, then **Import an existing Git repository**.
+3. Authorize and select this repository, `Painter_Online`.
+4. Use these build settings:
 
-| 配置项 | 值 |
+| Setting | Value |
 | --- | --- |
-| Framework preset（框架预设） | None（无） |
-| Production branch（生产分支） | `main` |
-| Build command（构建命令） | `exit 0` |
-| Build output directory（构建输出目录） | `public` |
-| Root directory（根目录） | 留空（仓库根目录） |
+| Framework preset | None |
+| Production branch | `main` |
+| Build command | `exit 0` |
+| Build output directory | `public` |
+| Root directory | Leave empty |
 
-说明：
+Notes:
 
-- 本站没有编译步骤。构建命令留空也可以；如果控制台要求必须填写，使用 `exit 0`。
-- 网站文件位于 `public/`，因此输出目录必须设为 `public`，不要设为仓库根目录。
-- `functions/` 目录中的 Pages Functions 会随项目一起部署，不需要另写构建命令。
+- This site has no compile step. An empty build command also works. If the console requires a command, use `exit 0`.
+- Site files live in `public/`, so the output directory must be `public`.
+- Pages Functions in `functions/` deploy with the project.
 
-### 必须绑定 KV
+### KV binding required
 
-共享画面存放在 Workers KV 中。绑定名必须是 `PAINTER`。不要使用剪贴簿站点的 KV namespace，否则会覆盖那边的文字。
+The shared drawing is stored in Workers KV. The binding name must be `PAINTER`. Do not reuse the clipboard site's KV namespace.
 
-本仓库的 `wrangler.toml` 含有 `pages_build_output_dir`，因此 Pages 以该文件为配置来源。生产环境和预览环境的 KV 绑定都写在这个文件里：
+This repository's `wrangler.toml` includes `pages_build_output_dir`, so Pages treats that file as the source of truth. Production and preview bindings are declared there:
 
 ```toml
 [[kv_namespaces]]
@@ -61,13 +67,14 @@ binding = "PAINTER"
 id = "a4132dbf430a47f1b790d6ecff91509e"
 ```
 
-只在控制台或 API 里给项目加绑定不够：生产部署会按 `wrangler.toml` 覆盖这些设置。如果以后更换 KV namespace，需要改上述 `id`，再重新部署。
+Adding the binding only in the dashboard is not enough. Production deploys follow `wrangler.toml`. If the namespace changes later, update the `id` values and redeploy.
 
-部署成功后，Cloudflare 会提供 `*.pages.dev` 地址。之后每次推送到 `main` 都会自动重新部署。
+After a successful deploy, Cloudflare provides a `*.pages.dev` address. Later pushes to `main` redeploy automatically.
 
-## 使用说明
+## How to use
 
-- 打开页面后即可用鼠标、触控板、手指或触控笔画画。
-- 画画时页面不会跟着滚动或缩放。
-- 在工具栏选择颜色、笔刷、橡皮、填充、文字或形状。
-- 新建会清空所有设备上的共享画面。
+- Open the page and draw with a mouse, trackpad, finger, or stylus.
+- Drawing does not scroll or zoom the page.
+- Use the ribbon to choose colors, brushes, eraser, fill, text, or shapes.
+- New clears the shared drawing on every device.
+- Save as PNG downloads a local copy of the current canvas.

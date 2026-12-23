@@ -138,9 +138,29 @@ function setActiveColor(color) {
   updateColorUi();
 }
 
+const BRUSH_LABELS = {
+  brush: "Brush",
+  marker: "Marker",
+  calligraphy: "Calligraphy pen",
+  airbrush: "Airbrush",
+  crayon: "Crayon",
+};
+
+function updateBrushButton(next) {
+  const brushMain = document.getElementById("brushMain");
+  const option = document.querySelector(`#brushMenu [data-tool="${next}"]`);
+  const icon = option?.querySelector("svg");
+  if (!brushMain || !icon) return;
+  brushMain.innerHTML = icon.outerHTML;
+  brushMain.dataset.tool = next;
+  brushMain.title = BRUSH_LABELS[next] || "Brush";
+  brushMain.setAttribute("aria-label", brushMain.title);
+}
+
 function setTool(next) {
   commitText();
   tool = next;
+  if (BRUSH_TOOLS.has(next)) updateBrushButton(next);
   document.querySelectorAll("[data-tool]").forEach((button) => {
     const isBrushMain = button.id === "brushMain";
     button.classList.toggle("active", isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool);

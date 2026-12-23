@@ -135,6 +135,7 @@ button {
 }
 
 .menu-panel button:hover { background: var(--hover); }
+.brush-menu button.active { background: var(--active); }
 
 #ribbon {
   display: flex;
@@ -358,7 +359,7 @@ button {
   justify-content: center;
 }
 
-.rail-icon svg { width: 18px; height: 18px; display: block; }
+.rail-icon svg { width: 20px; height: 20px; display: block; }
 
 .rail-arrow {
   width: 18px;

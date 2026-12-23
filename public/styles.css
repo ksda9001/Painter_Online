@@ -27,6 +27,12 @@ body {
 
 button, select, input { font: inherit; color: inherit; }
 
+button {
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -39,9 +45,20 @@ button, select, input { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 0 10px;
   background: #f7f7f7;
   border-bottom: 1px solid var(--line);
+}
+
+#titleText { flex: 0 0 auto; }
+
+#welcomeText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #4a4a4a;
 }
 
 .app-icon svg { width: 16px; height: 16px; display: block; }
@@ -88,9 +105,10 @@ button, select, input { font: inherit; color: inherit; }
   position: absolute;
   top: 100%;
   left: 0;
-  z-index: 20;
+  z-index: 40;
   min-width: 148px;
   padding: 4px;
+  overflow: visible;
   background: #fff;
   border: 1px solid #d0d0d0;
   border-radius: 6px;
@@ -98,7 +116,9 @@ button, select, input { font: inherit; color: inherit; }
 }
 
 .menu-panel button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   text-align: left;
   border: 0;
@@ -106,6 +126,12 @@ button, select, input { font: inherit; color: inherit; }
   padding: 6px 10px;
   border-radius: 4px;
   cursor: pointer;
+}
+
+.menu-panel button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
 }
 
 .menu-panel button:hover { background: var(--hover); }
@@ -116,7 +142,7 @@ button, select, input { font: inherit; color: inherit; }
   padding: 6px 4px 0;
   background: #f3f3f3;
   border-bottom: 1px solid #ddd;
-  overflow-x: auto;
+  overflow: visible;
   touch-action: manipulation;
 }
 
@@ -127,6 +153,7 @@ button, select, input { font: inherit; color: inherit; }
   padding: 0 8px 3px;
   border-right: 1px solid #e6e6e6;
   min-width: max-content;
+  overflow: visible;
 }
 
 .ribbon-tools {
@@ -191,10 +218,26 @@ button, select, input { font: inherit; color: inherit; }
   align-items: center;
 }
 
-.brush-main { width: 42px; height: 46px; }
-.brush-main svg { width: 30px; height: 30px; }
-.chevron { width: 42px; height: 14px; border-radius: 3px; line-height: 12px; }
-.brush-menu { top: 62px; }
+.brush-main { width: 42px; height: 42px; }
+.brush-main svg { width: 28px; height: 28px; }
+.chevron {
+  width: 42px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d2d2d2;
+  border-radius: 3px;
+  background: #fff;
+}
+.chevron svg { width: 10px; height: 7px; display: block; }
+.brush-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 168px;
+  overflow: visible;
+}
 
 .shape-fill, #zoomSelect {
   height: 24px;
@@ -281,7 +324,7 @@ button, select, input { font: inherit; color: inherit; }
 
 #main {
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 36px 1fr;
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
@@ -294,14 +337,49 @@ button, select, input { font: inherit; color: inherit; }
   justify-content: space-evenly;
   align-items: center;
   min-height: 0;
-  padding: 18px 0 24px;
+  padding: 10px 0 14px;
   background: #f6f6f6;
 }
 
+.rail-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 46%;
+  min-height: 0;
+}
+
+.rail-icon {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rail-icon svg { width: 18px; height: 18px; display: block; }
+
+.rail-arrow {
+  width: 18px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.rail-arrow:hover { background: #e8e8e8; }
+.rail-arrow svg { width: 10px; height: 7px; display: block; }
+
 .vslider {
   position: relative;
-  width: 18px;
-  height: 40%;
+  width: 16px;
+  flex: 1 1 auto;
+  min-height: 48px;
 }
 
 .vslider::before {
@@ -310,9 +388,10 @@ button, select, input { font: inherit; color: inherit; }
   left: 50%;
   top: 0;
   bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: #3a3a3a;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #c8c8c8;
 }
 
 .vslider input {
@@ -330,12 +409,12 @@ button, select, input { font: inherit; color: inherit; }
 .vslider-knob {
   position: absolute;
   left: 50%;
-  width: 11px;
-  height: 11px;
-  margin-left: -5.5px;
-  border-radius: 50%;
-  background: #d0d0d0;
-  border: 1px solid #8a8a8a;
+  width: 10px;
+  height: 22px;
+  margin-left: -5px;
+  border-radius: 6px;
+  background: #8d8d8d;
+  border: 1px solid #6f6f6f;
   pointer-events: none;
   transform: translateY(-50%);
 }
@@ -436,9 +515,10 @@ button, select, input { font: inherit; color: inherit; }
 
 @media (max-width: 900px) {
   body { grid-template-rows: 28px 30px auto minmax(0, 1fr) 34px; }
-  #ribbon { flex-wrap: wrap; overflow-x: visible; }
-  #main { grid-template-columns: 24px 1fr; }
+  #ribbon { flex-wrap: wrap; overflow: visible; }
+  #main { grid-template-columns: 34px 1fr; }
   #status { display: none; }
   #zoomSlider { width: 72px; }
   #stage { margin: 16px; }
+  #welcomeText { font-size: 11px; }
 }

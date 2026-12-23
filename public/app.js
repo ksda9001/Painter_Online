@@ -24,11 +24,15 @@ const ribbon = document.getElementById("ribbon");
 const textBox = document.getElementById("textBox");
 const statusEl = document.getElementById("status");
 const sizeSelect = document.getElementById("size");
+const sizeSlider = document.getElementById("sizeSlider");
 const fillModeSelect = document.getElementById("fillMode");
 const paletteEl = document.getElementById("palette");
 const customColor = document.getElementById("customColor");
 const color1Swatch = document.getElementById("color1Swatch");
 const color2Swatch = document.getElementById("color2Swatch");
+const zoomSelect = document.getElementById("zoomSelect");
+const zoomSlider = document.getElementById("zoomSlider");
+const zoomSliderLeft = document.getElementById("zoomSliderLeft");
 
 const ctx = board.getContext("2d", { willReadFrequently: true });
 const previewCtx = preview.getContext("2d");
@@ -57,6 +61,9 @@ let saveTimer = 0;
 let dirty = false;
 let applyingRemote = false;
 let pendingText = null;
+let zoom = 1;
+let zoomMode = "fit";
+let handleDrag = null;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -77,7 +84,20 @@ function uid() {
 }
 
 function currentSize() {
-  return Number(sizeSelect.value) || 3;
+  return Number(sizeSelect.value) || Number(sizeSlider.value) || 3;
+}
+
+function syncSizeControls(value) {
+  const next = String(value);
+  if (![...sizeSelect.options].some((option) => option.value === next)) {
+    const option = document.createElement("option");
+    option.value = next;
+    option.textContent = `${next} px`;
+    sizeSelect.appendChild(option);
+  }
+  sizeSelect.value = next;
+  sizeSlider.value = next;
+  size = Number(next) || 3;
 }
 
 function strokeColor(button) {
@@ -111,19 +131,44 @@ function setTool(next) {
   document.querySelectorAll("[data-tool]").forEach((button) => {
     button.classList.toggle("active", button.dataset.tool === tool);
   });
-  board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : "crosshair";
+  board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : tool === "magnifier" ? "zoom-in" : "crosshair";
+}
+
+function fitZoom() {
+  const availW = Math.max(80, workspace.clientWidth - 56);
+  const availH = Math.max(80, workspace.clientHeight - 56);
+  return Math.min(availW / BOARD_W, availH / BOARD_H, 1);
+}
+
+function updateZoomUi() {
+  const percent = Math.round(zoom * 100);
+  zoomSlider.value = String(percent);
+  zoomSliderLeft.value = String(percent);
+  let option = [...zoomSelect.options].find((item) => item.value === String(percent));
+  if (!option) {
+    option = document.createElement("option");
+    option.value = String(percent);
+    option.textContent = `${percent}%`;
+    zoomSelect.appendChild(option);
+  }
+  zoomSelect.value = String(percent);
+}
+
+function applyZoom() {
+  stage.style.width = `${Math.round(BOARD_W * zoom)}px`;
+  stage.style.height = `${Math.round(BOARD_H * zoom)}px`;
+  updateZoomUi();
+}
+
+function setZoom(next, mode = "manual") {
+  zoomMode = mode;
+  zoom = Math.max(0.25, Math.min(4, next));
+  applyZoom();
 }
 
 function fitStage() {
-  const ribbonHeight = ribbon.getBoundingClientRect().height;
-  document.documentElement.style.setProperty("--ribbon-height", `${ribbonHeight}px`);
-  const availW = Math.max(120, workspace.clientWidth - 24);
-  const availH = Math.max(120, workspace.clientHeight - 24);
-  const scale = Math.min(availW / BOARD_W, availH / BOARD_H, 1);
-  const cssW = Math.round(BOARD_W * scale);
-  const cssH = Math.round(BOARD_H * scale);
-  stage.style.width = `${cssW}px`;
-  stage.style.height = `${cssH}px`;
+  if (zoomMode === "fit") zoom = fitZoom();
+  applyZoom();
 }
 
 function canvasPoint(event) {
@@ -446,7 +491,7 @@ function replay(list = ops) {
 
 function markDirty() {
   dirty = true;
-  setStatus("未同步");
+  setStatus("Unsaved");
   scheduleSave();
 }
 
@@ -482,16 +527,16 @@ async function saveBoard() {
     }
 
     if (!response.ok) {
-      setStatus("同步失败");
+      setStatus("Sync failed");
       return;
     }
     const payload = await response.json();
     version = payload.version;
     syncedCount = ops.length;
     dirty = false;
-    setStatus("已同步");
+    setStatus("Synced");
   } catch {
-    setStatus("本地绘制");
+    setStatus("Drawing locally");
   }
 }
 
@@ -511,10 +556,10 @@ async function loadBoard() {
       redoStack = [];
       replay();
       applyingRemote = false;
-      setStatus("已同步");
+      setStatus("Synced");
     }
   } catch {
-    setStatus("本地绘制");
+    setStatus("Drawing locally");
   }
 }
 
@@ -579,6 +624,10 @@ function beginDraw(event) {
 
   if (tool === "picker") {
     pickColor(point, button);
+    return;
+  }
+  if (tool === "magnifier") {
+    setZoom(button === 2 ? zoom / 1.25 : zoom * 1.25);
     return;
   }
   if (tool === "fill") {
@@ -680,7 +729,7 @@ function endDraw(event) {
       currentOp = op;
       applyOp(previewCtx, op);
       drawing = false;
-      setStatus("再拖一次调整曲线");
+      setStatus("Drag again to bend the curve");
       return;
     }
     curveStep = 0;
@@ -707,7 +756,7 @@ function redo() {
 }
 
 function newBoard() {
-  if (!window.confirm("清空画板？所有设备上的画面都会被清除。")) return;
+  if (!window.confirm("Clear the canvas? This removes the drawing on every device.")) return;
   commitText();
   pushHistory();
   ops = [{ id: uid(), t: "clear" }];
@@ -734,9 +783,50 @@ document.querySelectorAll("[data-tool]").forEach((button) => {
   button.addEventListener("click", () => setTool(button.dataset.tool));
 });
 
-document.querySelector("[data-action='new']").addEventListener("click", newBoard);
-document.querySelector("[data-action='undo']").addEventListener("click", undo);
-document.querySelector("[data-action='redo']").addEventListener("click", redo);
+function closeMenus() {
+  document.querySelectorAll(".menu-panel").forEach((panel) => {
+    panel.hidden = true;
+  });
+}
+
+function savePng() {
+  const link = document.createElement("a");
+  link.download = "paint.png";
+  link.href = board.toDataURL("image/png");
+  link.click();
+}
+
+document.querySelectorAll("[data-menu]").forEach((button) => {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const panel = document.querySelector(`[data-panel="${button.dataset.menu}"]`);
+    const open = panel.hidden;
+    closeMenus();
+    panel.hidden = !open;
+  });
+});
+
+document.getElementById("brushMenuBtn").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const menu = document.getElementById("brushMenu");
+  const open = menu.hidden;
+  closeMenus();
+  menu.hidden = !open;
+});
+
+document.addEventListener("click", closeMenus);
+
+document.querySelectorAll("[data-action='new']").forEach((button) => button.addEventListener("click", newBoard));
+document.querySelectorAll("[data-action='undo']").forEach((button) => button.addEventListener("click", undo));
+document.querySelectorAll("[data-action='redo']").forEach((button) => button.addEventListener("click", redo));
+document.querySelectorAll("[data-action='save']").forEach((button) => button.addEventListener("click", savePng));
+document.querySelectorAll("[data-action='zoom-in']").forEach((button) => button.addEventListener("click", () => setZoom(zoom * 1.25)));
+document.querySelectorAll("[data-action='zoom-out']").forEach((button) => button.addEventListener("click", () => setZoom(zoom / 1.25)));
+document.querySelectorAll("[data-action='zoom-100']").forEach((button) => button.addEventListener("click", () => setZoom(1)));
+document.querySelectorAll("[data-action='zoom-fit']").forEach((button) => button.addEventListener("click", () => {
+  zoomMode = "fit";
+  fitStage();
+}));
 
 document.getElementById("color1Btn").addEventListener("click", () => {
   activeColorSlot = 1;
@@ -749,7 +839,30 @@ document.getElementById("color2Btn").addEventListener("click", () => {
 
 customColor.addEventListener("input", () => setActiveColor(customColor.value));
 sizeSelect.addEventListener("change", () => {
-  size = currentSize();
+  syncSizeControls(sizeSelect.value);
+});
+sizeSlider.addEventListener("input", () => {
+  syncSizeControls(sizeSlider.value);
+});
+zoomSelect.addEventListener("change", () => setZoom(Number(zoomSelect.value) / 100));
+zoomSlider.addEventListener("input", () => setZoom(Number(zoomSlider.value) / 100));
+zoomSliderLeft.addEventListener("input", () => setZoom(Number(zoomSliderLeft.value) / 100));
+
+document.querySelectorAll("[data-handle]").forEach((handle) => {
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handleDrag = { x: event.clientX, y: event.clientY, zoom };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!handleDrag) return;
+    const delta = ((event.clientX - handleDrag.x) + (event.clientY - handleDrag.y)) / 240;
+    setZoom(handleDrag.zoom + delta);
+  });
+  handle.addEventListener("pointerup", () => {
+    handleDrag = null;
+  });
 });
 fillModeSelect.addEventListener("change", () => {
   fillMode = fillModeSelect.value;
@@ -795,6 +908,7 @@ updateColorUi();
 setTool("pencil");
 replay();
 fitStage();
+requestAnimationFrame(() => fitStage());
 loadBoard();
 setInterval(() => {
   if (dirty) saveBoard();

@@ -1,0 +1,165 @@
+:root {
+  --ribbon: #f3f3f3;
+  --line: #d0d0d0;
+  --active: #cce4f7;
+  --text: #111;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #fff;
+  color: var(--text);
+  font: 13px/1.3 "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+}
+
+#ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--ribbon);
+  border-bottom: 1px solid var(--line);
+  touch-action: manipulation;
+}
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+button,
+select,
+input[type="color"] {
+  font: inherit;
+}
+
+button {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid #c8c8c8;
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+}
+
+button.active,
+button:focus-visible {
+  background: var(--active);
+  border-color: #7aa7d9;
+  outline: none;
+}
+
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch-btn span,
+.palette button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #888;
+  background: #000;
+}
+
+.palette {
+  display: grid;
+  grid-template-columns: repeat(10, 18px);
+  gap: 3px;
+}
+
+.palette button.active {
+  outline: 2px solid #111;
+  outline-offset: 1px;
+}
+
+#customColor {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #c8c8c8;
+  background: #fff;
+}
+
+.status-group {
+  margin-left: auto;
+  color: #555;
+}
+
+#workspace {
+  position: relative;
+  height: calc(100% - var(--ribbon-height, 92px));
+  overflow: auto;
+  background: #e6e6e6;
+  touch-action: none;
+}
+
+#stage {
+  position: relative;
+  margin: 12px auto;
+  background: #fff;
+  box-shadow: 0 0 0 1px #c8c8c8;
+}
+
+#board,
+#preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+#preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: transparent;
+}
+
+#textBox {
+  position: absolute;
+  min-width: 80px;
+  min-height: 28px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 1px dashed #666;
+  background: rgba(255, 255, 255, 0.92);
+  resize: both;
+  font: 20px/1.3 "Segoe UI", "PingFang SC", sans-serif;
+}
+
+@media (max-width: 720px) {
+  #ribbon {
+    padding: 6px;
+    gap: 6px;
+  }
+
+  button {
+    min-height: 32px;
+    padding: 4px 7px;
+  }
+
+  .status-group {
+    width: 100%;
+    margin-left: 0;
+  }
+}

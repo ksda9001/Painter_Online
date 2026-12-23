@@ -2,9 +2,11 @@
 
 An online Paint-style drawing board. Open the page and start drawing immediately. There is no account or password. Anyone who opens the same page sees and can continue the same drawing. The picture is stored on Cloudflare and syncs across devices.
 
-The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom.
+The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Selection, Image, Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom.
 
 Tools include pencil, fill, text, eraser, color picker, magnifier, brush styles (brush, marker, calligraphy pen, airbrush, crayon), and shapes (line, curve, rectangle, rounded rectangle, ellipse, triangle, right triangle, diamond, pentagon, hexagon, and arrow). You can choose palette colors or a custom color, change size, undo, redo, clear with New, and save a PNG copy.
+
+Selection lets you drag a rectangle. Delete selection fills that area with Color 2. Crop keeps the selected area and clears the rest of the canvas. Image can rotate left or right, flip horizontally or vertically, and resize the drawing to 90% of its current size. Rotate fits the turned picture onto the shared 1600 × 1000 canvas. Crop and resize keep that same canvas size so every device stays aligned.
 
 Color 1 is the foreground color and Color 2 is the background color. Left click uses Color 1. Right click uses Color 2. The eraser uses Color 2.
 

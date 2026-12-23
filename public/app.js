@@ -16,6 +16,8 @@ const SHAPE_TOOLS = new Set([
   "righttriangle", "diamond", "pentagon", "hexagon", "arrow",
 ]);
 
+const BRUSH_TOOLS = new Set(["brush", "marker", "calligraphy", "airbrush", "crayon"]);
+
 const board = document.getElementById("board");
 const preview = document.getElementById("preview");
 const stage = document.getElementById("stage");
@@ -64,6 +66,7 @@ let pendingText = null;
 let zoom = 1;
 let zoomMode = "fit";
 let handleDrag = null;
+let selectionRect = null;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -87,6 +90,15 @@ function currentSize() {
   return Number(sizeSelect.value) || Number(sizeSlider.value) || 3;
 }
 
+function updateVerticalKnob(input) {
+  const knob = input.parentElement?.querySelector(".vslider-knob");
+  if (!knob) return;
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const ratio = (Number(input.value) - min) / Math.max(1, max - min);
+  knob.style.top = `${(1 - ratio) * 100}%`;
+}
+
 function syncSizeControls(value) {
   const next = String(value);
   if (![...sizeSelect.options].some((option) => option.value === next)) {
@@ -98,6 +110,7 @@ function syncSizeControls(value) {
   sizeSelect.value = next;
   sizeSlider.value = next;
   size = Number(next) || 3;
+  updateVerticalKnob(sizeSlider);
 }
 
 function strokeColor(button) {
@@ -129,9 +142,41 @@ function setTool(next) {
   commitText();
   tool = next;
   document.querySelectorAll("[data-tool]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tool === tool);
+    const isBrushMain = button.id === "brushMain";
+    button.classList.toggle("active", isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool);
   });
   board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : tool === "magnifier" ? "zoom-in" : "crosshair";
+}
+
+function normalizeRect(x1, y1, x2, y2) {
+  const left = Math.max(0, Math.min(BOARD_W, Math.min(x1, x2)));
+  const top = Math.max(0, Math.min(BOARD_H, Math.min(y1, y2)));
+  const right = Math.max(0, Math.min(BOARD_W, Math.max(x1, x2)));
+  const bottom = Math.max(0, Math.min(BOARD_H, Math.max(y1, y2)));
+  return { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) };
+}
+
+function drawMarquee(rect) {
+  if (!rect || rect.w < 1 || rect.h < 1) return;
+  previewCtx.save();
+  previewCtx.strokeStyle = "#333333";
+  previewCtx.lineWidth = 1;
+  previewCtx.setLineDash([6, 4]);
+  previewCtx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w, rect.h);
+  previewCtx.restore();
+}
+
+function showSelection() {
+  clearPreview();
+  drawMarquee(selectionRect);
+}
+
+function snapshotCanvas(target) {
+  const copy = document.createElement("canvas");
+  copy.width = BOARD_W;
+  copy.height = BOARD_H;
+  copy.getContext("2d").drawImage(target.canvas, 0, 0);
+  return copy;
 }
 
 function fitZoom() {
@@ -152,6 +197,7 @@ function updateZoomUi() {
     zoomSelect.appendChild(option);
   }
   zoomSelect.value = String(percent);
+  updateVerticalKnob(zoomSliderLeft);
 }
 
 function applyZoom() {
@@ -461,6 +507,49 @@ function hexToRgba(hex) {
   };
 }
 
+function applyClearRect(target, op) {
+  const rect = normalizeRect(op.x, op.y, op.x + op.w, op.y + op.h);
+  target.save();
+  target.fillStyle = op.color || "#ffffff";
+  target.fillRect(rect.x, rect.y, rect.w, rect.h);
+  target.restore();
+}
+
+function applyCrop(target, op) {
+  const rect = normalizeRect(op.x, op.y, op.x + op.w, op.y + op.h);
+  if (rect.w < 1 || rect.h < 1) return;
+  const src = snapshotCanvas(target);
+  clearCanvas(target);
+  target.drawImage(src, rect.x, rect.y, rect.w, rect.h, rect.x, rect.y, rect.w, rect.h);
+}
+
+function applyTransform(target, op) {
+  const src = snapshotCanvas(target);
+  clearCanvas(target);
+  target.save();
+  if (op.kind === "flip-h") {
+    target.translate(BOARD_W, 0);
+    target.scale(-1, 1);
+    target.drawImage(src, 0, 0);
+  } else if (op.kind === "flip-v") {
+    target.translate(0, BOARD_H);
+    target.scale(1, -1);
+    target.drawImage(src, 0, 0);
+  } else if (op.kind === "rotate-right" || op.kind === "rotate-left") {
+    const scale = Math.min(BOARD_W / BOARD_H, BOARD_H / BOARD_W);
+    target.translate(BOARD_W / 2, BOARD_H / 2);
+    target.rotate(op.kind === "rotate-right" ? Math.PI / 2 : -Math.PI / 2);
+    target.scale(scale, scale);
+    target.drawImage(src, -BOARD_W / 2, -BOARD_H / 2);
+  } else if (op.kind === "resize") {
+    const scale = Number(op.scale) || 0.9;
+    const width = BOARD_W * scale;
+    const height = BOARD_H * scale;
+    target.drawImage(src, (BOARD_W - width) / 2, (BOARD_H - height) / 2, width, height);
+  }
+  target.restore();
+}
+
 function applyOp(target, op) {
   if (op.t === "clear") {
     clearCanvas(target);
@@ -480,6 +569,18 @@ function applyOp(target, op) {
   }
   if (op.t === "text") {
     drawText(target, op);
+    return;
+  }
+  if (op.t === "clear-rect") {
+    applyClearRect(target, op);
+    return;
+  }
+  if (op.t === "crop") {
+    applyCrop(target, op);
+    return;
+  }
+  if (op.t === "transform") {
+    applyTransform(target, op);
   }
 }
 
@@ -487,6 +588,7 @@ function replay(list = ops) {
   clearCanvas(ctx);
   clearPreview();
   for (const op of list) applyOp(ctx, op);
+  drawMarquee(selectionRect);
 }
 
 function markDirty() {
@@ -554,6 +656,7 @@ async function loadBoard() {
       syncedCount = ops.length;
       undoStack = [];
       redoStack = [];
+      selectionRect = null;
       replay();
       applyingRemote = false;
       setStatus("Synced");
@@ -643,6 +746,13 @@ function beginDraw(event) {
   activePointerId = event.pointerId;
   board.setPointerCapture(event.pointerId);
 
+  if (tool === "select" || tool === "crop") {
+    currentOp = { t: tool, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+    selectionRect = null;
+    clearPreview();
+    return;
+  }
+
   if (SHAPE_TOOLS.has(tool)) {
     if (tool === "curve" && curveStep === 1 && curveBase) {
       currentOp = { ...curveBase, cx: point.x, cy: point.y };
@@ -690,6 +800,13 @@ function moveDraw(event) {
   if (!drawing || event.pointerId !== activePointerId || !currentOp) return;
   event.preventDefault();
   const point = canvasPoint(event);
+  if (currentOp.t === "select" || currentOp.t === "crop") {
+    currentOp.x2 = point.x;
+    currentOp.y2 = point.y;
+    clearPreview();
+    drawMarquee(normalizeRect(currentOp.x1, currentOp.y1, currentOp.x2, currentOp.y2));
+    return;
+  }
   if (currentOp.t === "shape") {
     if (tool === "curve" && curveStep === 1) {
       currentOp.cx = point.x;
@@ -722,6 +839,25 @@ function endDraw(event) {
   const op = currentOp;
   currentOp = null;
 
+  if (op.t === "select") {
+    const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
+    selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
+    showSelection();
+    setStatus(selectionRect ? "Selection ready. Press Delete to clear it." : "Synced");
+    return;
+  }
+
+  if (op.t === "crop") {
+    const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
+    selectionRect = null;
+    if (rect.w >= 2 && rect.h >= 2) {
+      commitOp({ id: uid(), t: "crop", x: rect.x, y: rect.y, w: rect.w, h: rect.h });
+    } else {
+      showSelection();
+    }
+    return;
+  }
+
   if (op.t === "shape" && op.shape === "curve") {
     if (curveStep === 0) {
       curveStep = 1;
@@ -743,6 +879,7 @@ function undo() {
   if (!undoStack.length) return;
   redoStack.push(cloneOps(ops));
   ops = undoStack.pop();
+  selectionRect = null;
   replay();
   markDirty();
 }
@@ -751,8 +888,36 @@ function redo() {
   if (!redoStack.length) return;
   undoStack.push(cloneOps(ops));
   ops = redoStack.pop();
+  selectionRect = null;
   replay();
   markDirty();
+}
+
+function deleteSelection() {
+  if (!selectionRect) {
+    setStatus("Select an area first");
+    return;
+  }
+  const rect = selectionRect;
+  selectionRect = null;
+  commitOp({
+    id: uid(),
+    t: "clear-rect",
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    color: color2,
+  });
+  clearPreview();
+}
+
+function applyImageAction(kind) {
+  commitText();
+  selectionRect = null;
+  const op = { id: uid(), t: "transform", kind };
+  if (kind === "resize") op.scale = 0.9;
+  commitOp(op);
 }
 
 function newBoard() {
@@ -760,6 +925,7 @@ function newBoard() {
   commitText();
   pushHistory();
   ops = [{ id: uid(), t: "clear" }];
+  selectionRect = null;
   replay();
   markDirty();
 }
@@ -827,6 +993,12 @@ document.querySelectorAll("[data-action='zoom-fit']").forEach((button) => button
   zoomMode = "fit";
   fitStage();
 }));
+document.querySelectorAll("[data-action='delete-selection']").forEach((button) => button.addEventListener("click", deleteSelection));
+document.querySelectorAll("[data-action='rotate-right']").forEach((button) => button.addEventListener("click", () => applyImageAction("rotate-right")));
+document.querySelectorAll("[data-action='rotate-left']").forEach((button) => button.addEventListener("click", () => applyImageAction("rotate-left")));
+document.querySelectorAll("[data-action='flip-h']").forEach((button) => button.addEventListener("click", () => applyImageAction("flip-h")));
+document.querySelectorAll("[data-action='flip-v']").forEach((button) => button.addEventListener("click", () => applyImageAction("flip-v")));
+document.querySelectorAll("[data-action='resize']").forEach((button) => button.addEventListener("click", () => applyImageAction("resize")));
 
 document.getElementById("color1Btn").addEventListener("click", () => {
   activeColorSlot = 1;
@@ -897,6 +1069,16 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     redo();
   }
+  if (event.key === "Delete" || event.key === "Backspace") {
+    if (pendingText || event.target === textBox) return;
+    if (!selectionRect) return;
+    event.preventDefault();
+    deleteSelection();
+  }
+  if (event.key === "Escape" && selectionRect) {
+    selectionRect = null;
+    clearPreview();
+  }
 });
 
 window.addEventListener("resize", fitStage);
@@ -906,6 +1088,7 @@ window.addEventListener("resize", fitStage);
 
 updateColorUi();
 setTool("pencil");
+syncSizeControls(sizeSelect.value);
 replay();
 fitStage();
 requestAnimationFrame(() => fitStage());

@@ -1,5 +1,11 @@
 # Painter_Online
 
+[简体中文](README.zh-CN.md)
+
+**Quick links:** [Local preview](#local-preview) · [Cloudflare deployment](#deploy-to-cloudflare-pages) · [Controls](#how-to-use) · [Regression tests](#regression-tests).
+
+**Public canvas:** no account or password protects it. Save a PNG locally before clearing, experimenting or leaving an unsynced session. Documentation describes the current feature branch; validate locally before deployment.
+
 An online Paint-style drawing board. Open the page and start drawing immediately. There is no account or password. Anyone who opens the same page sees and can continue the same drawing. The picture is stored on Cloudflare and syncs across devices.
 
 The layout follows Windows 11 Paint: File, Edit, and View menus, a ribbon grouped into Selection, Image, Tools, Brushes, Shapes, and Colors, a centered white canvas on a light gray workspace, and a status bar with canvas size and zoom. The title bar includes the line "Welcome, everyone is free to draw here," a public-canvas reminder, and a help link. On smaller screens the ribbon scrolls horizontally and the sync status remains visible. The left rail has a size slider and a zoom slider, each with an icon and Windows-style arrow buttons. The size icon follows the brush or tool currently selected.
@@ -56,15 +62,15 @@ This repository's `wrangler.toml` includes `pages_build_output_dir`, so Pages tr
 ```toml
 [[kv_namespaces]]
 binding = "PAINTER"
-id = "a4132dbf430a47f1b790d6ecff91509e"
+id = "<your-existing-kv-namespace-id>"
 
 [[env.preview.kv_namespaces]]
 binding = "PAINTER"
-id = "a4132dbf430a47f1b790d6ecff91509e"
+id = "<your-existing-kv-namespace-id>"
 
 [[env.production.kv_namespaces]]
 binding = "PAINTER"
-id = "a4132dbf430a47f1b790d6ecff91509e"
+id = "<your-existing-kv-namespace-id>"
 ```
 
 The preview binding above points to the same KV namespace as production: do not use hosted preview deployments to test destructive changes. Use the isolated local KV simulation below for testing. The code retains the existing `PAINTER` binding, `board` key and existing operation format. No data migration is required.

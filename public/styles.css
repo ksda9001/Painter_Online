@@ -51,7 +51,8 @@ button {
   border-bottom: 1px solid var(--line);
 }
 
-#titleText { flex: 0 0 auto; }
+#titleText { flex: 0 0 auto; margin: 0; font-size: 12px; font-weight: 600; }
+#helpLink { margin-left: auto; color: #174b85; padding: 3px 6px; border-radius: 4px; text-decoration: underline; }
 
 #welcomeText {
   min-width: 0;
@@ -449,7 +450,7 @@ button {
   background-color: #f3f3f3;
   background-image: radial-gradient(#d8d8d8 0.65px, transparent 0.65px);
   background-size: 9px 9px;
-  touch-action: none;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 #stage {
@@ -514,7 +515,10 @@ button {
   color: var(--muted);
 }
 
-#status { margin-left: auto; }
+#status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#syncStatus { flex-shrink: 0; font-weight: 600; color: #374c63; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #1263a5; outline-offset: 2px; }
+.vslider:focus-within .vslider-knob, .custom-color:focus-within .color-wheel { outline: 2px solid #1263a5; outline-offset: 2px; }
 
 .zoom-controls {
   display: flex;
@@ -534,11 +538,22 @@ button {
 }
 
 @media (max-width: 900px) {
-  body { grid-template-rows: 28px 30px auto minmax(0, 1fr) 34px; }
-  #ribbon { flex-wrap: wrap; overflow: visible; }
-  #main { grid-template-columns: 34px 1fr; }
-  #status { display: none; }
+  body { grid-template-rows: 28px 30px auto minmax(0, 1fr) 48px; }
+  #ribbon { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+  #main { grid-template-columns: 34px minmax(0, 1fr); }
+  #statusbar { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; grid-template-rows: 28px 16px; gap: 0 6px; padding: 0 6px; }
+  #canvasSize { grid-column: 1; grid-row: 1; }
+  #syncStatus { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status { grid-column: 1 / -1; grid-row: 2; margin: 0; font-size: 11px; }
+  #statusbar .zoom-controls { grid-column: 3; grid-row: 1; }
   #zoomSlider { width: 72px; }
   #stage { margin: 16px; }
   #welcomeText { font-size: 11px; }
+}
+
+@media (max-width: 520px) {
+  #zoomSlider { display: none; }
+  #canvasSize { font-size: 11px; flex-shrink: 0; }
+  #zoomSelect { min-width: 48px; }
+  #statusbar .icon-btn { width: 22px; }
 }

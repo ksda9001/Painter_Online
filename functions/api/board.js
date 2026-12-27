@@ -8,6 +8,7 @@ function json(data, status = 200) {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "x-robots-tag": "noindex, nofollow, noarchive",
     },
   });
 }
@@ -17,16 +18,16 @@ function emptyBoard() {
 }
 
 function parseBoard(raw) {
-  if (!raw) return emptyBoard();
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      version: Number.isInteger(parsed.version) ? parsed.version : 0,
-      ops: Array.isArray(parsed.ops) ? parsed.ops : [],
-    };
-  } catch {
-    return emptyBoard();
+  // Only an absent KV key is a new board. An unreadable existing record must
+  // never become an empty board that a client can accidentally overwrite.
+  if (raw === null) return emptyBoard();
+  const parsed = JSON.parse(raw);
+  if (!isPlainObject(parsed) || !Number.isInteger(parsed.version) ||
+      parsed.version < 0 || !Array.isArray(parsed.ops) ||
+      !parsed.ops.every((op) => isPlainObject(op) && typeof op.id === "string" && typeof op.t === "string")) {
+    throw new Error("Invalid stored board");
   }
+  return { version: parsed.version, ops: parsed.ops };
 }
 
 function isPlainObject(value) {
@@ -46,7 +47,11 @@ export async function onRequestGet({ env }) {
   if (!env.PAINTER) {
     return json({ error: "Missing PAINTER KV binding" }, 500);
   }
-  return json(await readBoard(env.PAINTER));
+  try {
+    return json(await readBoard(env.PAINTER));
+  } catch {
+    return json({ error: "Shared board unavailable; existing data has been preserved" }, 503);
+  }
 }
 
 export async function onRequestPut({ request, env }) {
@@ -54,6 +59,9 @@ export async function onRequestPut({ request, env }) {
     return json({ error: "Missing PAINTER KV binding" }, 500);
   }
 
+  if (Number(request.headers.get("content-length")) > MAX_BYTES) {
+    return json({ error: "Board too large" }, 413);
+  }
   let body;
   try {
     body = await request.json();
@@ -61,8 +69,11 @@ export async function onRequestPut({ request, env }) {
     return json({ error: "Invalid JSON" }, 400);
   }
 
+  if (!isPlainObject(body)) {
+    return json({ error: "Invalid board payload" }, 400);
+  }
   const ops = body.ops;
-  const baseVersion = Number(body.baseVersion);
+  const baseVersion = body.baseVersion;
   if (!validOps(ops)) {
     return json({ error: "Invalid ops" }, 400);
   }
@@ -71,11 +82,16 @@ export async function onRequestPut({ request, env }) {
   }
 
   const encoded = JSON.stringify({ ops, version: baseVersion });
-  if (encoded.length > MAX_BYTES) {
+  if (new TextEncoder().encode(encoded).byteLength > MAX_BYTES) {
     return json({ error: "Board too large" }, 413);
   }
 
-  const current = await readBoard(env.PAINTER);
+  let current;
+  try {
+    current = await readBoard(env.PAINTER);
+  } catch {
+    return json({ error: "Shared board unavailable; existing data has been preserved" }, 503);
+  }
   if (current.version !== baseVersion) {
     return json({ conflict: true, ops: current.ops, version: current.version }, 409);
   }
@@ -85,6 +101,10 @@ export async function onRequestPut({ request, env }) {
     version: current.version + 1,
     updatedAt: Date.now(),
   };
-  await env.PAINTER.put(KEY, JSON.stringify(next));
+  try {
+    await env.PAINTER.put(KEY, JSON.stringify(next));
+  } catch {
+    return json({ error: "Could not save shared board" }, 503);
+  }
   return json({ ops: next.ops, version: next.version });
 }

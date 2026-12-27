@@ -19,6 +19,47 @@
 
 当前使用 Workers KV 的版本检查与轮询，不是原子 compare-and-set；同时写入和最终一致性仍可能产生竞态，**不能承诺绝对无冲突**。重要画作需另存本地。
 
+## 首次绘画示例（独立本地画板）
+
+适合公开可见的共享草图；机密稿件应使用私有画板。回归测试要求 Node.js 22+。
+
+```bash
+git clone https://github.com/ksda9001/Painter_Online.git
+cd Painter_Online
+# 当前 PR 尚未合并时切换到功能分支；合并后跳过此行
+git switch dot/painter-reliability-seo-20261227
+npx wrangler pages dev public --kv PAINTER
+```
+
+在两个独立浏览器窗口打开终端输出的本地地址。A 选择铅笔、Color 1 和较小笔尖，画一条线，等同步状态显示已保存；B 随后同步到这条线。尝试 Select 移动/复制线条，再撤销一次，并导出 PNG 保存。**清屏、旋转、并发撤销冲突只在本地模拟画板验证，不在公开画板或生产连接的部署预览操作。**
+
+| 常见问题 | 排查 |
+|---|---|
+| 缩放不改变画布数据 | 缩放与手柄仅改变视图；需要时滚动工作区。 |
+| B 不更新 | 查看 A 已保存状态，让 B 可见并等待轮询；核实相同 KV 绑定。 |
+| 未保存、离线、超限或冲突 | 离开前导出当前可见画布 PNG，保留本地内容；不要点 New 解决故障。 |
+| 触屏行为异常 | 核查当前工具、缩放和设备输入；移动端工具区横向滚动。 |
+
+源码：[页面](public/index.html)、[绘画客户端](public/app.js)、[API](functions/api/board.js)、[测试](tests/)。
+
+### KV 配置示例
+
+```toml
+[[kv_namespaces]]
+binding = "PAINTER"
+id = "<your-existing-kv-namespace-id>"
+
+[[env.preview.kv_namespaces]]
+binding = "PAINTER"
+id = "<your-existing-kv-namespace-id>"
+
+[[env.production.kv_namespaces]]
+binding = "PAINTER"
+id = "<your-existing-kv-namespace-id>"
+```
+
+已有部署保持原命名空间。若另做独立预览，应另设验证过的隔离 KV，而非把生产命名空间作为测试环境。
+
 ## 本地预览
 
 需要 Node.js。仓库根目录执行：

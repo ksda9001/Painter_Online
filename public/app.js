@@ -27,6 +27,7 @@ const workspace = document.getElementById("workspace");
 const ribbon = document.getElementById("ribbon");
 const textBox = document.getElementById("textBox");
 const statusEl = document.getElementById("status");
+const syncStatusEl = document.getElementById("syncStatus") || statusEl;
 const sizeSelect = document.getElementById("size");
 const sizeSlider = document.getElementById("sizeSlider");
 const fillModeSelect = document.getElementById("fillMode");
@@ -53,7 +54,12 @@ let color2 = "#ffffff";
 let activeColorSlot = 1;
 let ops = [];
 let version = 0;
-let syncedCount = 0;
+let baseOpIds = new Set();
+let initialized = false;
+let nextSaveAt = 0;
+let saveRetryMs = 0;
+let nextLoadAt = 0;
+let loadRetryMs = 0;
 let undoStack = [];
 let redoStack = [];
 let drawing = false;
@@ -82,6 +88,15 @@ const pasteCanvases = new Map();
 
 function setStatus(text) {
   statusEl.textContent = text;
+}
+
+function setSyncStatus(text) {
+  if (syncStatusEl.textContent !== text) syncStatusEl.textContent = text;
+  syncStatusEl.title = text;
+}
+
+function setBaseOps(list) {
+  baseOpIds = new Set(list.map((op) => op.id));
 }
 
 function cloneOps(list) {
@@ -137,10 +152,15 @@ function updateColorUi() {
   color1Swatch.style.background = color1;
   color2Swatch.style.background = color2;
   customColor.value = activeColorSlot === 1 ? color1 : color2;
-  document.getElementById("color1Btn").classList.toggle("active", activeColorSlot === 1);
-  document.getElementById("color2Btn").classList.toggle("active", activeColorSlot === 2);
+  for (const slot of [1, 2]) {
+    const button = document.getElementById(`color${slot}Btn`);
+    button.classList.toggle("active", activeColorSlot === slot);
+    button.setAttribute("aria-pressed", String(activeColorSlot === slot));
+  }
   [...paletteEl.children].forEach((button) => {
-    button.classList.toggle("active", button.dataset.color === (activeColorSlot === 1 ? color1 : color2));
+    const selected = button.dataset.color === (activeColorSlot === 1 ? color1 : color2);
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
   });
 }
 
@@ -192,12 +212,15 @@ function updateRailIcon(next) {
 
 function setTool(next) {
   commitText();
+  if (next !== tool && (drawing || curveStep)) cancelDraw();
   tool = next;
   if (BRUSH_TOOLS.has(next)) updateBrushButton(next);
   updateRailIcon(next);
   document.querySelectorAll("[data-tool]").forEach((button) => {
     const isBrushMain = button.id === "brushMain";
-    button.classList.toggle("active", isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool);
+    const selected = isBrushMain ? BRUSH_TOOLS.has(tool) : button.dataset.tool === tool;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
   });
   board.style.cursor = tool === "text" ? "text" : tool === "fill" || tool === "picker" ? "cell" : tool === "magnifier" ? "zoom-in" : "crosshair";
 }
@@ -637,7 +660,11 @@ function pasteCanvas(op) {
   pasteCanvases.set(key, "loading");
   image.onload = () => {
     pasteCanvases.set(key, transparentPasteCanvas(image, op.w, op.h));
-    replay();
+    refreshCanvas();
+  };
+  image.onerror = () => {
+    pasteCanvases.delete(key);
+    setStatus("A pasted image could not be loaded.");
   };
   image.src = source;
   if (image.complete && image.naturalWidth) {
@@ -743,7 +770,9 @@ function replay(list = ops) {
 
 function markDirty() {
   dirty = true;
-  setStatus("Unsaved");
+  nextSaveAt = 0;
+  saveRetryMs = 0;
+  setSyncStatus(initialized ? "Unsaved" : "Local only · waiting for board");
   scheduleSave();
 }
 
@@ -752,15 +781,32 @@ function scheduleSave() {
   saveTimer = setTimeout(saveBoard, SAVE_DELAY_MS);
 }
 
-function mergeOps(remoteOps, localOps) {
-  const seen = new Set(remoteOps.map((op) => op.id));
-  const extra = localOps.filter((op) => !seen.has(op.id));
-  return remoteOps.concat(extra);
-}
-
 function sameOps(left, right) {
   if (left.length !== right.length) return false;
   return left.every((op, index) => op.id === right[index].id);
+}
+
+function validRemote(payload) {
+  return payload && Number.isInteger(payload.version) && payload.version >= 0 &&
+    Array.isArray(payload.ops) && payload.ops.every((op) => op && typeof op.id === "string");
+}
+
+function mergeOps(remoteOps, localOps) {
+  const remoteIds = new Set(remoteOps.map((op) => op.id));
+  const localIds = new Set(localOps.map((op) => op.id));
+  // Only add genuinely new local operations. Re-adding old base operations
+  // could undo another device's deliberate clear or undo.
+  const additions = localOps.filter((op) =>
+    !baseOpIds.has(op.id) && !remoteIds.has(op.id) && op.t !== "clear");
+  // A new paste may reference an image stored in the old base. Keep that
+  // invisible dependency if the remote draft no longer contains it.
+  const imageIds = new Set(additions.filter((op) => op.t === "paste").map((op) => op.imageId));
+  const restoredImages = localOps.filter((op) =>
+    op.t === "paste-image" && imageIds.has(op.id) &&
+    baseOpIds.has(op.id) && !remoteIds.has(op.id));
+  const skippedDestructive = localOps.some((op) => op.t === "clear" && !baseOpIds.has(op.id)) ||
+    [...baseOpIds].some((id) => !localIds.has(id) && remoteIds.has(id));
+  return { ops: remoteOps.concat(restoredImages, additions), skippedDestructive };
 }
 
 function localBusy() {
@@ -778,16 +824,38 @@ function refreshCanvas() {
 
 function applyRemote(payload) {
   applyingRemote = true;
-  ops = Array.isArray(payload.ops) ? payload.ops : [];
-  version = payload.version || 0;
-  syncedCount = ops.length;
+  initialized = true;
+  ops = payload.ops;
+  version = payload.version;
+  setBaseOps(ops);
   undoStack = [];
   redoStack = [];
   selectionRect = null;
   pendingRemote = null;
   replay();
   applyingRemote = false;
-  setStatus("Synced");
+  setSyncStatus("Synced");
+}
+
+function mergeRemote(payload) {
+  const merged = mergeOps(payload.ops, ops);
+  ops = merged.ops;
+  version = payload.version;
+  setBaseOps(payload.ops);
+  initialized = true;
+  dirty = !sameOps(ops, payload.ops);
+  // Stale whole-board undo snapshots must not remove newly merged changes.
+  undoStack = [];
+  redoStack = [];
+  if (!localBusy()) selectionRect = null;
+  if (pendingRemote && pendingRemote.version <= version) pendingRemote = null;
+  refreshCanvas();
+  setSyncStatus(dirty ? "Merged · unsaved" : "Synced");
+  if (merged.skippedDestructive) {
+    setStatus("Board changed elsewhere. Clear or undo was not repeated on the newer drawing.");
+  }
+  nextSaveAt = 0;
+  saveRetryMs = 0;
 }
 
 function releaseSync() {
@@ -800,14 +868,34 @@ function releaseSync() {
 }
 
 function absorbPendingRemote() {
-  if (!pendingRemote || localBusy()) return;
-  const remoteVersion = pendingRemote.version || 0;
-  if (remoteVersion <= version) {
+  if (!pendingRemote || localBusy() || saveInFlight) return;
+  if (!initialized) {
+    const payload = pendingRemote;
+    pendingRemote = null;
+    if (dirty) {
+      mergeRemote(payload);
+      if (dirty) scheduleSave();
+    } else {
+      applyRemote(payload);
+    }
+    return;
+  }
+  if (pendingRemote.version <= version) {
     pendingRemote = null;
     return;
   }
-  if (dirty || saveInFlight) return;
+  if (dirty) return;
   applyRemote(pendingRemote);
+}
+
+function deferSave(text, blocked = false) {
+  setSyncStatus(text);
+  if (blocked) {
+    nextSaveAt = Infinity;
+    return;
+  }
+  saveRetryMs = Math.min(30_000, saveRetryMs ? saveRetryMs * 2 : 1000);
+  nextSaveAt = Date.now() + saveRetryMs;
 }
 
 async function saveBoard() {
@@ -815,8 +903,10 @@ async function saveBoard() {
     saveQueued = true;
     return;
   }
-  if (!dirty) return;
+  // Never write an empty base while the first shared read is pending/failed.
+  if (!dirty || !initialized || Date.now() < nextSaveAt) return;
   saveInFlight = true;
+  setSyncStatus("Saving…");
   const payloadOps = cloneOps(ops);
   const baseVersion = version;
   try {
@@ -828,33 +918,49 @@ async function saveBoard() {
 
     if (response.status === 409) {
       const payload = await response.json();
-      ops = mergeOps(payload.ops || [], ops);
-      version = payload.version || 0;
-      dirty = true;
-      refreshCanvas();
-      saveQueued = true;
+      if (!validRemote(payload)) throw new Error("Invalid conflict payload");
+      if (payload.version < version) {
+        deferSave("Waiting for sync · unsaved");
+        return;
+      }
+      mergeRemote(pendingRemote && pendingRemote.version > payload.version ? pendingRemote : payload);
+      saveQueued = dirty;
       return;
     }
 
+    if (response.status === 413) {
+      deferSave("Board full · save a PNG", true);
+      return;
+    }
+    if (response.status === 400) {
+      deferSave("Cannot save · export PNG", true);
+      return;
+    }
     if (!response.ok) {
-      setStatus("Sync failed");
+      deferSave("Sync unavailable · unsaved");
       return;
     }
     const payload = await response.json();
+    if (!validRemote(payload) || payload.version <= baseVersion ||
+        !sameOps(payload.ops, payloadOps)) {
+      throw new Error("Invalid save acknowledgement");
+    }
     version = payload.version;
+    setBaseOps(payloadOps);
+    nextSaveAt = 0;
+    saveRetryMs = 0;
     if (sameOps(ops, payloadOps)) {
-      syncedCount = ops.length;
       dirty = false;
-      setStatus("Synced");
-      absorbPendingRemote();
+      setSyncStatus("Synced");
     } else {
       dirty = true;
       saveQueued = true;
     }
   } catch {
-    setStatus("Drawing locally");
+    deferSave("Offline · unsaved");
   } finally {
     saveInFlight = false;
+    absorbPendingRemote();
     if (saveQueued) {
       saveQueued = false;
       if (dirty) scheduleSave();
@@ -863,21 +969,36 @@ async function saveBoard() {
 }
 
 async function loadBoard() {
-  if (loadInFlight) return;
+  if (loadInFlight || Date.now() < nextLoadAt) return;
   loadInFlight = true;
   try {
     const response = await fetch("/api/board", { cache: "no-store" });
-    if (!response.ok) return;
-    const payload = await response.json();
-    const remoteVersion = payload.version || 0;
-    if (remoteVersion <= version) return;
+    if (!response.ok) throw new Error("Shared board unavailable");
+    let payload = await response.json();
+    if (!validRemote(payload)) throw new Error("Invalid shared board");
+    if (pendingRemote && pendingRemote.version > payload.version) payload = pendingRemote;
+    nextLoadAt = 0;
+    loadRetryMs = 0;
+    if (!initialized) {
+      pendingRemote = payload;
+      absorbPendingRemote();
+      return;
+    }
+    const remoteVersion = payload.version;
+    if (remoteVersion <= version) {
+      if (remoteVersion === version && !dirty && !saveInFlight) setSyncStatus("Synced");
+      return;
+    }
     if (localBusy() || dirty || saveInFlight) {
       pendingRemote = payload;
       return;
     }
     applyRemote(payload);
   } catch {
-    setStatus("Drawing locally");
+    loadRetryMs = Math.min(30_000, loadRetryMs ? loadRetryMs * 2 : 1000);
+    nextLoadAt = Date.now() + loadRetryMs;
+    if (!dirty && !saveInFlight) setSyncStatus(initialized ? "Offline · showing last board" : "Offline · board unavailable");
+    else if (!initialized) setSyncStatus("Local only · waiting for board");
   } finally {
     loadInFlight = false;
   }
@@ -946,6 +1067,7 @@ function pickColor(point, button) {
 }
 
 function beginDraw(event) {
+  if (drawing || event.isPrimary === false) return;
   if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 2) return;
   event.preventDefault();
   commitText();
@@ -1056,15 +1178,42 @@ function moveDraw(event) {
     return;
   }
 
-  const events = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [event];
-  for (const item of events) currentOp.points.push(canvasPoint(item));
+  const events = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+  for (const item of events.length ? events : [event]) {
+    const next = canvasPoint(item);
+    const last = currentOp.points.at(-1);
+    if (!last || next.x !== last.x || next.y !== last.y) currentOp.points.push(next);
+  }
   clearPreview();
   applyOp(previewCtx, currentOp);
 }
 
+function cancelDraw(event) {
+  if (event && (!drawing || event.pointerId !== activePointerId)) return;
+  if (event) event.preventDefault();
+  drawing = false;
+  activePointerId = null;
+  clearInterval(airbrushTimer);
+  airbrushTimer = 0;
+  currentOp = null;
+  curveStep = 0;
+  curveBase = null;
+  if (selectionDrag) {
+    ctx.drawImage(selectionDrag.boardSnapshot, 0, 0);
+    selectionRect = selectionDrag.rect;
+    selectionDrag = null;
+  }
+  showSelection();
+  releaseSync();
+  setStatus("Drawing cancelled");
+}
+
 function endDraw(event) {
   if (!drawing || (event && event.pointerId !== activePointerId)) return;
-  if (event) event.preventDefault();
+  if (event) {
+    event.preventDefault();
+    moveDraw(event);
+  }
   drawing = false;
   activePointerId = null;
   clearInterval(airbrushTimer);
@@ -1079,7 +1228,7 @@ function endDraw(event) {
     const rect = normalizeRect(op.x1, op.y1, op.x2, op.y2);
     selectionRect = rect.w >= 2 && rect.h >= 2 ? rect : null;
     showSelection();
-    setStatus(selectionRect ? "Selection ready. Drag to move it, or use Ctrl+C, Ctrl+V, and Delete." : "Synced");
+    setStatus(selectionRect ? "Selection ready. Drag to move it, or use Ctrl+C, Ctrl+V, and Delete." : "No selection");
     releaseSync();
     return;
   }
@@ -1109,6 +1258,7 @@ function endDraw(event) {
 }
 
 function undo() {
+  if (drawing || curveStep) { cancelDraw(); return; }
   if (!undoStack.length) return;
   redoStack.push(cloneOps(ops));
   ops = undoStack.pop();
@@ -1118,6 +1268,7 @@ function undo() {
 }
 
 function redo() {
+  if (drawing || curveStep) { cancelDraw(); return; }
   if (!redoStack.length) return;
   undoStack.push(cloneOps(ops));
   ops = redoStack.pop();
@@ -1229,7 +1380,8 @@ function pasteSelection() {
   const x = Math.max(0, Math.min(boardW - width, cursor.x));
   const y = Math.max(0, Math.min(boardH - height, cursor.y));
   const nextOps = [];
-  if (!selectionClipboard.imageId) {
+  if (!selectionClipboard.imageId ||
+      !ops.some((op) => op.id === selectionClipboard.imageId && op.t === "paste-image")) {
     selectionClipboard.imageId = uid();
     nextOps.push({
       id: selectionClipboard.imageId,
@@ -1300,6 +1452,7 @@ PALETTE.forEach((color) => {
   button.dataset.color = color;
   button.style.background = color;
   button.title = color;
+  button.setAttribute("aria-label", `Color ${color}`);
   button.addEventListener("click", () => setActiveColor(color));
   button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -1317,7 +1470,9 @@ function closeMenus() {
   document.querySelectorAll(".menu-panel").forEach((panel) => {
     panel.hidden = true;
   });
-  document.getElementById("brushMenuBtn").setAttribute("aria-expanded", "false");
+  document.querySelectorAll("[data-menu], #brushMenuBtn").forEach((button) => {
+    button.setAttribute("aria-expanded", "false");
+  });
 }
 
 function positionBrushMenu() {
@@ -1344,6 +1499,7 @@ document.querySelectorAll("[data-menu]").forEach((button) => {
     const open = panel.hidden;
     closeMenus();
     panel.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
   });
 });
 
@@ -1423,9 +1579,9 @@ document.querySelectorAll("[data-handle]").forEach((handle) => {
     const delta = ((event.clientX - handleDrag.x) + (event.clientY - handleDrag.y)) / 240;
     setZoom(handleDrag.zoom + delta);
   });
-  handle.addEventListener("pointerup", () => {
-    handleDrag = null;
-  });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    handle.addEventListener(name, () => { handleDrag = null; });
+  }
 });
 fillModeSelect.addEventListener("change", () => {
   fillMode = fillModeSelect.value;
@@ -1437,11 +1593,12 @@ board.addEventListener("pointermove", (event) => {
   moveDraw(event);
 });
 board.addEventListener("pointerup", endDraw);
-board.addEventListener("pointercancel", endDraw);
-board.addEventListener("lostpointercapture", endDraw);
+board.addEventListener("pointercancel", cancelDraw);
+board.addEventListener("lostpointercapture", cancelDraw);
 board.addEventListener("contextmenu", (event) => event.preventDefault());
 
 textBox.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     commitText();
@@ -1455,6 +1612,16 @@ textBox.addEventListener("keydown", (event) => {
 textBox.addEventListener("blur", commitText);
 
 window.addEventListener("keydown", (event) => {
+  // Leave native text editing and IME shortcuts intact in the editor.
+  if (event.isComposing || event.target?.matches?.("input, textarea, select, [contenteditable='true']")) return;
+  if (event.key === "Escape") {
+    closeMenus();
+    if (drawing || curveStep) {
+      event.preventDefault();
+      cancelDraw();
+      return;
+    }
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     event.preventDefault();
     if (event.shiftKey) redo();
@@ -1492,8 +1659,23 @@ window.addEventListener("resize", () => {
   closeMenus();
   fitStage();
 });
-["gesturestart", "gesturechange", "gestureend"].forEach((name) => {
-  document.addEventListener(name, (event) => event.preventDefault());
+window.addEventListener("online", () => {
+  if (Number.isFinite(nextSaveAt)) nextSaveAt = 0;
+  nextLoadAt = 0;
+  loadBoard();
+  if (dirty) saveBoard();
+});
+window.addEventListener("beforeunload", (event) => {
+  if (!dirty && !saveInFlight && !localBusy()) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    nextLoadAt = 0;
+    loadBoard();
+    if (dirty) saveBoard();
+  }
 });
 
 updateColorUi();
@@ -1505,6 +1687,6 @@ requestAnimationFrame(() => fitStage());
 loadBoard();
 setInterval(() => {
   if (dirty) saveBoard();
-  loadBoard();
+  if (!document.hidden) loadBoard();
   absorbPendingRemote();
 }, POLL_MS);

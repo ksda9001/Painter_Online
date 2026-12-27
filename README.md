@@ -20,6 +20,29 @@ When the server detects a version conflict, the client merges genuinely new loca
 
 A new board is 1600 × 1000 px. After a left or right rotation the shared canvas is 1000 × 1600 px until it is turned back, and every device replays that size from the saved history. Canvas handles and the zoom controls change the view, not the stored canvas size. Zoom scales the canvas equally in both directions and keeps the drawing's proportions. When the zoomed canvas is larger than the window, the workspace scrolls horizontally and vertically.
 
+## First drawing in an isolated local board
+
+Use it for shared doodles and sketches that may be public; use a private drawing tool for confidential work. Requires Node.js 22+ for the regression suite.
+
+```bash
+git clone https://github.com/ksda9001/Painter_Online.git
+cd Painter_Online
+# Select the feature branch while its PR is open; skip after merge
+git switch dot/painter-reliability-seo-20261227
+npx wrangler pages dev public --kv PAINTER
+```
+
+Open the printed local URL in two browser windows. In A, select Pencil, Color 1 and a small size; draw a short line, wait for saved status and confirm B shows it on its next sync. Choose Select and move/copy the line, then undo once. Save a local PNG before experimenting further. Only test clear/rotate/undo conflict scenarios on this simulated board, never the public board or hosted preview.
+
+| Symptom | What to check |
+|---|---|
+| Canvas does not move when zoom changes | Zoom and canvas handles affect the view, not the stored drawing; scroll the workspace. |
+| Other client does not update | Wait for saved status, bring the other tab into view and confirm the same local KV binding. |
+| Unsaved, offline, too large or conflict | Export the visible canvas to PNG before leaving; keep local data, check the connection, not New. |
+| Touch draws/scales unexpectedly | Verify selected tool, zoom and device browser input. Mobile toolbar scrolls horizontally. |
+
+Source: [HTML](public/index.html), [drawing client](public/app.js), [board API](functions/api/board.js), [tests](tests/).
+
 ## Local preview
 
 Shared saving needs Cloudflare Pages Functions and KV. A plain static server can open the page, but it cannot sync to other devices.
